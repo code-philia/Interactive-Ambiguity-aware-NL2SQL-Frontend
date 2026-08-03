@@ -26,6 +26,16 @@ describe('mapAmbiSqlAnalyzeResponse', () => {
           id: 'time_range',
           type: 'single_choice',
           prompt: 'Which time range?',
+          options: [
+            {
+              backendIndex: 0,
+              label: 'last month',
+            },
+            {
+              backendIndex: 1,
+              label: 'last quarter',
+            },
+          ],
         },
       ],
     })

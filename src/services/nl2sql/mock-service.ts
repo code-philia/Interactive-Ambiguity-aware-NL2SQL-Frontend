@@ -1,6 +1,7 @@
 import { databaseCatalog } from '../../mocks/catalog'
 import type {
   AnalyzeInput,
+  ClarificationAnswer,
   ExecuteInput,
   Nl2SqlService,
   QueryExecution,
@@ -8,6 +9,11 @@ import type {
   ServiceError,
   TurnResponse,
 } from './types'
+import {
+  BAD_QUESTION_TEXT,
+  MISSING_OPTION_TEXT,
+  mapQaProtocolQuestion,
+} from './qa-protocol-adapter'
 
 interface MockServiceOptions {
   delayMs?: number
@@ -15,8 +21,7 @@ interface MockServiceOptions {
 
 interface SessionRecord {
   step: number
-  metric?: string
-  period?: string
+  answers: ClarificationAnswer[]
 }
 
 const sessions = new Map<string, SessionRecord>()
@@ -34,7 +39,7 @@ export function createMockNl2SqlService(
     async analyze(input: AnalyzeInput) {
       await delay(delayMs)
       const sessionId = `mock-${sessions.size + 1}`
-      sessions.set(sessionId, { step: 0 })
+      sessions.set(sessionId, { step: 0, answers: [] })
 
       if (input.query.toLowerCase().includes('total orders')) {
         return readyResponse(sessionId, 'Show total orders by region')
@@ -43,30 +48,7 @@ export function createMockNl2SqlService(
       return {
         sessionId,
         status: 'needs_clarification',
-        questions: [
-          {
-            id: 'metric',
-            type: 'single_choice',
-            prompt: 'Which revenue metric should be used?',
-            description: 'Revenue can mean gross revenue before discounts or net revenue after discounts.',
-            options: [
-              {
-                id: 'gross',
-                label: 'Gross revenue',
-                value: 'gross_revenue',
-                description: 'Use orders.gross_revenue before discounts.',
-              },
-              {
-                id: 'net',
-                label: 'Net revenue',
-                value: 'net_revenue',
-                description: 'Use orders.net_revenue after discounts.',
-              },
-            ],
-            allowOther: true,
-            required: true,
-          },
-        ],
+        questions: [constructorReliabilityQuestions[0]!],
       }
     },
     async resolve(input: ResolveInput) {
@@ -74,31 +56,22 @@ export function createMockNl2SqlService(
       const session = sessions.get(input.sessionId)
       if (!session) throw serviceError('SESSION_EXPIRED', 'Session expired.', false)
 
-      if (session.step === 0) {
-        session.step = 1
-        session.metric = input.answer.value
+      session.answers.push(input.answer)
+      session.step += 1
+
+      const nextQuestion = constructorReliabilityQuestions[session.step]
+      if (nextQuestion) {
         return {
           sessionId: input.sessionId,
           status: 'needs_clarification',
-          questions: [
-            {
-              id: 'period',
-              type: 'text',
-              prompt: 'Which reporting period should the query use?',
-              description: 'Use a business-friendly period such as a quarter, month, or date range.',
-              placeholder: 'Example: 2025 Q4',
-              required: true,
-            },
-          ],
-          rewrittenQuery: `Show ${session.metric} by region`,
+          questions: [nextQuestion],
+          rewrittenQuery: 'Show top constructors ranked by reliability rate.',
         }
       }
 
-      session.period = input.answer.value
       return readyResponse(
         input.sessionId,
-        `Show ${session.metric ?? 'gross_revenue'} by region for ${session.period}`,
-        session.metric ?? 'gross_revenue',
+        'Show the top 20 most reliable constructors with at least 10 non-retired races, including total starts, finishes, and reliability rate.',
       )
     },
     async executeReadonly(input: ExecuteInput) {
@@ -113,18 +86,22 @@ export function createMockNl2SqlService(
 
       return {
         columns: [
-          { key: 'region', label: 'Region', dataType: 'text' },
-          { key: 'gross_revenue', label: 'Gross revenue', dataType: 'numeric' },
-          { key: 'orders', label: 'Orders', dataType: 'integer' },
+          { key: 'cstr_key', label: 'Constructor ID', dataType: 'integer' },
+          { key: 'namelabel', label: 'Constructor', dataType: 'text' },
+          { key: 'total_races', label: 'Total races', dataType: 'integer' },
+          { key: 'completed_races', label: 'Completed races', dataType: 'integer' },
+          { key: 'reliability_rate', label: 'Reliability rate', dataType: 'numeric' },
         ],
         rows: [
-          { region: 'APAC', gross_revenue: 128400, orders: 421 },
-          { region: 'EMEA', gross_revenue: 97300, orders: 338 },
-          { region: 'AMER', gross_revenue: 142900, orders: 507 },
+          { cstr_key: 6, namelabel: 'Ferrari', total_races: 144, completed_races: 144, reliability_rate: '100.00' },
+          { cstr_key: 3, namelabel: 'Williams', total_races: 132, completed_races: 132, reliability_rate: '100.00' },
+          { cstr_key: 25, namelabel: 'Tyrrell', total_races: 74, completed_races: 74, reliability_rate: '100.00' },
+          { cstr_key: 4, namelabel: 'Renault', total_races: 65, completed_races: 65, reliability_rate: '100.00' },
+          { cstr_key: 34, namelabel: 'Brabham', total_races: 63, completed_races: 63, reliability_rate: '100.00' },
         ],
-        rowCount: 3,
+        rowCount: 5,
         truncated: false,
-        executionMs: 84,
+        executionMs: 92,
       } satisfies QueryExecution
     },
   }
@@ -133,14 +110,35 @@ export function createMockNl2SqlService(
 function readyResponse(
   sessionId: string,
   rewrittenQuery: string,
-  metric = 'gross_revenue',
 ): TurnResponse {
   return {
     sessionId,
     status: 'ready',
     questions: [],
     rewrittenQuery,
-    sql: `select region, sum(${metric}) as gross_revenue, count(*) as orders from orders group by region order by gross_revenue desc`,
+    sql: `WITH eligible_constructors AS (
+    SELECT unitnode AS cstr_key
+    FROM constructor_results
+    WHERE st_mark IS NULL
+    GROUP BY unitnode
+    HAVING COUNT(*) >= 10
+),
+constructor_metrics AS (
+    SELECT
+        c.cstr_key,
+        c.namelabel,
+        COUNT(*) AS total_races,
+        COUNT(*) FILTER (WHERE cr.st_mark IS NULL) AS completed_races,
+        (COUNT(*) FILTER (WHERE cr.st_mark IS NULL)::numeric / COUNT(*)) * 100 AS reliability_rate
+    FROM constructor_results cr
+    JOIN constructors c ON cr.unitnode = c.cstr_key
+    WHERE cr.unitnode IN (SELECT cstr_key FROM eligible_constructors)
+    GROUP BY c.cstr_key, c.namelabel
+)
+SELECT cstr_key, namelabel, total_races, completed_races, reliability_rate
+FROM constructor_metrics
+ORDER BY reliability_rate DESC, total_races DESC
+LIMIT 20;`,
   }
 }
 
@@ -155,3 +153,72 @@ function serviceError(
 ): ServiceError {
   return { code, message, retryable }
 }
+
+const performanceDetailsQuestion = mapQaProtocolQuestion(
+  {
+    question_type: 'fill_in',
+    text: 'Which supporting race counts should be returned as performance details?',
+  },
+  'performance-detail-counts',
+)
+
+if (performanceDetailsQuestion.type === 'text') {
+  performanceDetailsQuestion.placeholder = 'Example: Total and completed race counts'
+}
+
+const resultFieldGroupingQuestion = mapQaProtocolQuestion(
+  {
+    question_type: 'grouping',
+    text: 'How should the result fields be organized? Assign each field to "Constructor identity" or "Performance details".',
+    options: [
+      'Constructor identifier',
+      'Constructor name',
+      'Total races started',
+      'Completed races',
+      'Reliability rate percentage',
+      MISSING_OPTION_TEXT,
+      BAD_QUESTION_TEXT,
+    ],
+  },
+  'result-field-categories',
+)
+
+if (resultFieldGroupingQuestion.type === 'grouping') {
+  resultFieldGroupingQuestion.initialGroups = [
+    'Constructor identity',
+    'Performance details',
+  ]
+}
+
+const constructorReliabilityQuestions = [
+  mapQaProtocolQuestion(
+    {
+      question_type: 'choice',
+      text: 'Which meaning of "reliable constructors" should be used?',
+      multi: false,
+      options: [
+        'Finish-rate reliability: completed races divided by started races',
+        'Average points scored per race',
+        'Fewest races with a special retirement status',
+        MISSING_OPTION_TEXT,
+        BAD_QUESTION_TEXT,
+      ],
+    },
+    'reliability-definition',
+  ),
+  performanceDetailsQuestion,
+  mapQaProtocolQuestion(
+    {
+      question_type: 'ranking',
+      text: 'Rank the result ordering rules from primary to secondary.',
+      options: [
+        'Higher reliability rate first',
+        'More total races first',
+        MISSING_OPTION_TEXT,
+        BAD_QUESTION_TEXT,
+      ],
+    },
+    'result-ordering-rules',
+  ),
+  resultFieldGroupingQuestion,
+]

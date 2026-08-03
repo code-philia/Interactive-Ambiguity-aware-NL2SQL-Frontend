@@ -2,6 +2,12 @@ import type { DatabaseOption } from '../services/nl2sql/types'
 
 export const databaseCatalog: DatabaseOption[] = [
   {
+    id: 'sports_events_large',
+    name: 'Sports Events Large',
+    dialects: ['PostgreSQL'],
+    schema: [],
+  },
+  {
     id: 'commerce',
     name: 'Commerce Analytics',
     dialects: ['PostgreSQL', 'SQLite'],

@@ -3,6 +3,7 @@ import type {
   ServiceError,
   TurnResponse,
 } from './types'
+import { mapQaProtocolQuestion } from './qa-protocol-adapter'
 
 interface AmbiSqlAnalyzeResponse {
   session_id?: string
@@ -11,6 +12,8 @@ interface AmbiSqlAnalyzeResponse {
     id?: string
     question?: string
     prompt?: string
+    question_type?: 'choice' | 'fill_in' | 'ranking' | 'grouping'
+    multi?: boolean
     options?: Array<string | { id?: string; label?: string; value?: string }>
   }>
   sql_statement?: string
@@ -78,27 +81,19 @@ export function mapServiceError(error: unknown): ServiceError {
 function mapAmbiguity(
   ambiguity: NonNullable<AmbiSqlAnalyzeResponse['ambiguities']>[number],
 ): ClarificationQuestion {
-  return {
-    id: ambiguity.id ?? 'ambiguity',
-    type: 'single_choice',
-    prompt: ambiguity.question ?? ambiguity.prompt ?? 'Please clarify the query.',
-    options: (ambiguity.options ?? []).map((option, index) => {
-      if (typeof option === 'string') {
-        return {
-          id: option.toLowerCase().replace(/\W+/g, '_') || `option_${index + 1}`,
-          label: option,
-          value: option,
-        }
-      }
-      return {
-        id: option.id ?? `option_${index + 1}`,
-        label: option.label ?? option.value ?? `Option ${index + 1}`,
-        value: option.value ?? option.label ?? `option_${index + 1}`,
-      }
-    }),
-    allowOther: true,
-    required: true,
-  }
+  return mapQaProtocolQuestion(
+    {
+      question_type: ambiguity.question_type ?? 'choice',
+      text: ambiguity.question ?? ambiguity.prompt ?? 'Please clarify the query.',
+      multi: ambiguity.multi,
+      options: (ambiguity.options ?? []).map((option) =>
+        typeof option === 'string'
+          ? option
+          : option.label ?? option.value ?? option.id ?? 'Option',
+      ),
+    },
+    ambiguity.id ?? 'ambiguity',
+  )
 }
 
 function hasStatus(error: unknown, status: number): error is { status: number; message: string } {

@@ -1,5 +1,6 @@
 import type {
   ClarificationAnswer,
+  ClarificationOption,
   ClarificationQuestion,
   QueryExecution,
   TurnResponse,
@@ -144,10 +145,14 @@ function applyTurnResponse(state: QueryState, response: TurnResponse): QueryStat
 
 export function serializeAnswer(
   question: ClarificationQuestion,
-  selectedValue: string,
-  textValue: string,
+  payload:
+    | { selectedOptionIds: string[] }
+    | { textValue: string }
+    | { orderOptionIds: string[]; escapeOptionId?: string }
+    | { groups: Record<string, string[]>; escapeOptionId?: string },
 ): ClarificationAnswer {
   if (question.type === 'text') {
+    const textValue = 'textValue' in payload ? payload.textValue : ''
     return {
       questionId: question.id,
       source: 'text',
@@ -155,19 +160,63 @@ export function serializeAnswer(
     }
   }
 
-  if (selectedValue === '__other__') {
+  if (question.type === 'ranking') {
+    const orderOptionIds = 'orderOptionIds' in payload ? payload.orderOptionIds : []
+    const escapeOptionId = 'escapeOptionId' in payload ? payload.escapeOptionId : undefined
+    const order = orderOptionIds
+      .map((optionId) => question.options.find((option) => option.id === optionId)?.backendIndex)
+      .filter((index): index is number => typeof index === 'number')
+    const escapeIndex = question.escapeOptions.find((option) => option.id === escapeOptionId)
+      ?.backendIndex
+
     return {
       questionId: question.id,
-      source: 'other',
-      value: textValue.trim(),
+      source: 'ranking',
+      orderOptionIds,
+      order: escapeIndex === undefined ? order : [...order, escapeIndex],
+      ...(escapeOptionId ? { escapeOptionId } : {}),
+      value: orderOptionIds
+        .map((optionId) => question.options.find((option) => option.id === optionId)?.label)
+        .filter(Boolean)
+        .join(' > '),
     }
   }
 
-  const option = question.options.find((item) => item.id === selectedValue)
+  if (question.type === 'grouping') {
+    const groups = 'groups' in payload ? payload.groups : {}
+    const escapeOptionId = 'escapeOptionId' in payload ? payload.escapeOptionId : undefined
+    const backendGroups = Object.fromEntries(
+      Object.entries(groups).map(([group, optionIds]) => [
+        group,
+        optionIds
+          .map((optionId) => question.options.find((option) => option.id === optionId)?.backendIndex)
+          .filter((index): index is number => typeof index === 'number'),
+      ]),
+    )
+    return {
+      questionId: question.id,
+      source: 'grouping',
+      groups,
+      backendGroups,
+      ...(escapeOptionId ? { escapeOptionId } : {}),
+      value: Object.entries(groups)
+        .map(([group, optionIds]) => `${group}: ${optionIds.length}`)
+        .join(', '),
+    }
+  }
+
+  const selectedOptionIds = 'selectedOptionIds' in payload ? payload.selectedOptionIds : []
+  const selectedOptions = selectedOptionIds
+    .map((optionId) =>
+      [...question.options, ...question.escapeOptions].find((option) => option.id === optionId),
+    )
+    .filter((option): option is ClarificationOption => option !== undefined)
+
   return {
     questionId: question.id,
-    source: 'option',
-    optionId: option?.id ?? selectedValue,
-    value: option?.value ?? selectedValue,
+    source: 'choice',
+    selectedOptionIds,
+    selectedIndices: selectedOptions.map((option) => option.backendIndex),
+    value: selectedOptions.map((option) => option.label).join(', '),
   }
 }

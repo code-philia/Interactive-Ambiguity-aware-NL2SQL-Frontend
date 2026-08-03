@@ -19,19 +19,39 @@ export interface AnalyzeInput {
   sessionId?: string
 }
 
+export type ClarificationQuestionType =
+  | 'single_choice'
+  | 'multi_choice'
+  | 'text'
+  | 'ranking'
+  | 'grouping'
+
+export interface ClarificationOption {
+  id: string
+  label: string
+  value: string
+  description?: string
+  backendIndex: number
+  kind: 'real' | 'missing_option' | 'bad_question'
+}
+
 export type ClarificationQuestion =
   | {
       id: string
       type: 'single_choice'
       prompt: string
       description?: string
-      options: Array<{
-        id: string
-        label: string
-        value: string
-        description?: string
-      }>
-      allowOther: boolean
+      options: ClarificationOption[]
+      escapeOptions: ClarificationOption[]
+      required: boolean
+    }
+  | {
+      id: string
+      type: 'multi_choice'
+      prompt: string
+      description?: string
+      options: ClarificationOption[]
+      escapeOptions: ClarificationOption[]
       required: boolean
     }
   | {
@@ -41,18 +61,55 @@ export type ClarificationQuestion =
       description?: string
       placeholder?: string
       required: boolean
+      maxWords: number
+    }
+  | {
+      id: string
+      type: 'ranking'
+      prompt: string
+      description?: string
+      options: ClarificationOption[]
+      escapeOptions: ClarificationOption[]
+      required: boolean
+    }
+  | {
+      id: string
+      type: 'grouping'
+      prompt: string
+      description?: string
+      options: ClarificationOption[]
+      escapeOptions: ClarificationOption[]
+      required: boolean
+      initialGroups: string[]
     }
 
 export type ClarificationAnswer =
   | {
       questionId: string
-      source: 'option'
-      optionId: string
+      source: 'choice'
+      selectedOptionIds: string[]
+      selectedIndices: number[]
       value: string
     }
   | {
       questionId: string
-      source: 'text' | 'other'
+      source: 'text'
+      value: string
+    }
+  | {
+      questionId: string
+      source: 'ranking'
+      orderOptionIds: string[]
+      order: number[]
+      escapeOptionId?: string
+      value: string
+    }
+  | {
+      questionId: string
+      source: 'grouping'
+      groups: Record<string, string[]>
+      backendGroups: Record<string, number[]>
+      escapeOptionId?: string
       value: string
     }
 
