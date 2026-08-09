@@ -1,69 +1,91 @@
 # HCI Ambiguity-Aware NL2SQL Frontend
 
-A lightweight React frontend for an HCI-powered, interactive ambiguity-aware NL2SQL workflow.
+A React frontend for an HCI-powered, interactive ambiguity-aware NL2SQL workflow. Phase 3 adds a progressively revealed intention-tree viewer beside the existing one-question-at-a-time clarification flow.
 
-This project focuses only on the frontend GUI. The final NL2SQL backend method is still undecided, so the current implementation uses deterministic mock data and a stable frontend service contract. The UI is designed so a future backend can replace the mock service without rewriting the main interaction flow.
+The real tree API is not finalized. The current implementation therefore uses a deterministic pancreas waiting-list mock behind the stable `Nl2SqlService` and intention-tree adapter boundaries; it does not invent browser endpoints or backend fields.
 
-![Initial version screenshot](./initial%20version%20screenshot.png)
+## Phase 3 Demo
 
-## Current Scope
+Use the `Transplant Allocation` PostgreSQL database and submit:
 
-The first version supports the core user flow:
+> I need the pancreas waiting list, sorted correctly for all the pending matches. Show me the patient's ID, region, urgency status, the HLA mismatch number, and their rank.
+
+This is a **fixed mock**, not a branching inference demo. Any structurally valid answer advances through the same 16 questions, tree snapshots, GT SQL, and five-row result fixture. Submitted answers still appear in expandable history nodes, and either escape option marks that answered node as an issue.
+
+The exact presentation selections are documented in [`../3rd iteration/demo happy path.txt`](../3rd%20iteration/demo%20happy%20path.txt).
+
+## Current Flow
 
 1. Select a database and SQL dialect.
-2. Enter a natural-language query.
+2. Enter the pancreas waiting-list query.
 3. Answer one clarification question at a time.
-4. Continue until the query is ready.
-5. Show the final read-only SQL.
-6. Display the mock query result table.
+4. Follow the green `Answering` node as each successful response replaces the full tree snapshot.
+5. Expand gray `Answered` nodes to inspect the original options, submitted answer, and an available source-backed SQL snippet.
+6. Pan or zoom the fixed tree canvas, or use Zoom in, Zoom out, Fit tree, and Locate current question.
+7. After question 16, inspect the final read-only SQL and five-row result preview beside the completed tree.
 
-The interface uses a focused workspace layout: the main task area shows the active query step, while the right context panel keeps schema, clarification history, and rewritten-query details available but secondary.
+The initial snapshot contains all nine top-level intentions and question 1, but does not reveal the later `8.x` or `9.x` details. The viewer uses a white grid canvas and lays hierarchy depth out from left to right while keeping a fixed desktop/mobile height. Grouping questions place each full option label above its group selector and stack their two main sections when the component becomes narrow.
 
 ## Tech Stack
 
-- React
-- Vite
-- TypeScript
-- Local shadcn-style UI components under `src/components/ui`
+- React 19, Vite, and TypeScript
+- Local shadcn-compatible UI components under `src/components/ui`
+- `@xyflow/react` for the read-only tree viewport and controls
 - Lucide React icons
-- Vitest and React Testing Library
-- Oxlint
+- `useReducer` workflow state
+- Vitest, React Testing Library, and Oxlint
 
-Note: the shadcn CLI could not fully initialize in this environment because registry access was blocked. The project still keeps a `components.json` file and local `components/ui` source files so the code follows the intended component boundary.
-
-## Project Structure
+## Key Boundaries
 
 ```text
 src/
 ├── App.tsx
-├── app/
-│   └── query-reducer.ts
-├── components/
-│   └── ui/
-├── lib/
-│   └── utils.ts
+├── app/query-reducer.ts
+├── components/intention-tree/
+│   ├── intention-tree-panel.tsx
+│   ├── intention-tree-node.tsx
+│   ├── question-tree-node.tsx
+│   ├── answered-question-details.tsx
+│   ├── tree-controls.tsx
+│   └── tree-layout.ts
 ├── mocks/
-│   └── catalog.ts
-├── services/
-│   └── nl2sql/
-│       ├── ambisql-adapter.ts
-│       ├── mock-service.ts
-│       └── types.ts
-└── test/
-    └── setup.ts
+│   ├── catalog.ts
+│   └── pancreas-intention-tree.ts
+└── services/nl2sql/
+    ├── intention-tree-adapter.ts
+    ├── mock-service.ts
+    └── types.ts
 ```
 
-Key boundaries:
+- `query-reducer.ts` owns session transitions, pending submissions, history, and the latest complete tree snapshot.
+- `intention-tree-adapter.ts` validates snapshot references and status invariants while dropping raw agent or trace fields.
+- `pancreas-intention-tree.ts` holds the stable 16-question catalog and builds each complete snapshot from per-step visibility.
+- `components/intention-tree` is the only layer that depends on React Flow types.
+- `App.tsx` composes the full-row original query and the responsive 45/55 task/Answer progress workspace.
 
-- `query-reducer.ts` owns the workflow state transitions.
-- `services/nl2sql/types.ts` defines the frontend domain contract.
-- `mock-service.ts` implements the current deterministic demo flow.
-- `ambisql-adapter.ts` maps AmbiSQL-style fields into frontend domain types.
-- UI components do not directly depend on AmbiSQL response fields.
+## Data Boundaries
 
-## Service Contract
+- Only successful `analyze` or `resolve` responses update the tree.
+- A submitted answer stays pending until `resolve` succeeds; failed responses do not advance history or the tree.
+- Snapshots with duplicate IDs, broken references, an invalid answering node, or an invalid status are rejected.
+- Revisions must increase before a snapshot can replace the current tree.
+- SQL snippets are optional. The mock includes only the seven snippets explicitly provided by the motivating example and does not infer `8.x` or `9.x` snippets from the final SQL.
+- The result has the five GT SQL projection columns and a fixed five-row fixture sampled and correlated from `organ_transplant_large.sql`. The browser neither reads that dump nor runs a database at demo time.
+- Agent names, schema, KB context, SQL diffs, and diagnostic traces do not enter the rendered domain model.
 
-The frontend depends on this stable service interface:
+## Commands
+
+```bash
+npm install
+npm run dev
+npm test
+npm run lint
+npm run build
+```
+
+## Backend Integration
+
+The frontend continues to depend on:
 
 ```ts
 interface Nl2SqlService {
@@ -74,79 +96,13 @@ interface Nl2SqlService {
 }
 ```
 
-The current mock implementation includes:
+`http-service.ts` remains an unconfigured skeleton until the backend publishes the browser API, session behavior, full tree payload, and error contract. If the backend later returns patches, the service/adapter layer must reconstruct a complete validated snapshot before the reducer or UI receives it.
 
-- A multi-turn clarification path.
-- A direct ready path for simple unambiguous queries.
-- A read-only violation path for unsafe SQL execution.
+## Not Implemented
 
-## Getting Started
-
-Install dependencies:
-
-```bash
-npm install
-```
-
-Start the local development server:
-
-```bash
-npm run dev
-```
-
-Build for production:
-
-```bash
-npm run build
-```
-
-Run tests:
-
-```bash
-npm test
-```
-
-Run lint:
-
-```bash
-npm run lint
-```
-
-## Current Test Coverage
-
-The current test suite covers:
-
-- reducer workflow transitions;
-- clarification answer serialization;
-- AmbiSQL flag and field mapping;
-- structured service error mapping;
-- deterministic mock multi-turn flow;
-- read-only execution blocking;
-- the main UI path from query submission to final result.
-
-## Backend Integration Notes
-
-The backend is not fixed yet. When a real backend is ready, add an HTTP service implementation behind the existing `Nl2SqlService` interface instead of changing UI components directly.
-
-For AmbiSQL-style integration, keep all field-name conversion inside `ambisql-adapter.ts`. The UI should continue consuming only frontend domain types such as `TurnResponse`, `ClarificationQuestion`, and `QueryExecution`.
-
-Known backend assumptions for future integration:
-
-- Analyze starts the session.
-- Resolve submits one answer at a time.
-- The frontend expects one active clarification question per turn.
-- SQL execution must be enforced as read-only by the backend.
-- The frontend only displays read-only execution results; it does not override backend safety decisions.
-
-## Not Implemented Yet
-
-The first version intentionally does not include:
-
-- user accounts or permissions;
-- saved query history;
-- custom database connections;
-- SQL editing;
-- multi-question batch clarification UI;
-- charts or dashboards;
-- HCI experiment instrumentation;
-- a finalized HTTP backend service.
+- real HTTP tree endpoints or incremental tree merging;
+- branching mock behavior;
+- editing, moving, deleting, or reconnecting individual tree nodes;
+- MiniMap, tree search, cross-query tree history, or HCI telemetry;
+- modifying submitted answers, rationale collection, or retry UX;
+- inferred SQL snippets or fabricated patient rows.

@@ -1,3 +1,5 @@
+@import '@xyflow/react/dist/style.css';
+
 :root {
   --background: #f7f7f4;
   --foreground: #171717;
@@ -12,6 +14,19 @@
   --escape-background: #fff8e8;
   --escape-border: #d8aa58;
   --escape-foreground: #704713;
+  --tree-background: #ffffff;
+  --tree-grid: #c9c9c9;
+  --tree-surface: #303940;
+  --tree-surface-strong: #3b464e;
+  --tree-border: #7c8993;
+  --tree-edge: #4986b2;
+  --tree-foreground: #f1f4f6;
+  --tree-muted: #c2cbd1;
+  --tree-answering: #54d37c;
+  --tree-issue: #f2a4a4;
+  --tree-issue-background: #553638;
+  --tree-height-desktop: 680px;
+  --tree-height-mobile: 560px;
   --radius: 8px;
   color: var(--foreground);
   background: var(--background);
@@ -55,6 +70,8 @@ button svg {
 .app-header,
 .context-bar,
 .workspace-grid,
+.workspace-stack,
+.session-workspace,
 .composer,
 .step-card,
 .result-stack,
@@ -171,8 +188,23 @@ select:disabled {
   margin-top: 16px;
 }
 
+.workspace-stack {
+  flex-direction: column;
+  margin-top: 16px;
+}
+
+.session-workspace {
+  align-items: start;
+  display: grid;
+  grid-template-columns: minmax(0, 9fr) minmax(0, 11fr);
+}
+
 .task-panel,
 .context-stack {
+  min-width: 0;
+}
+
+.session-workspace > * {
   min-width: 0;
 }
 
@@ -193,6 +225,363 @@ select:disabled {
   border-radius: var(--radius);
   background: var(--card);
   padding: 18px;
+}
+
+.intention-tree-panel {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--card);
+  overflow: hidden;
+}
+
+.intention-tree-heading {
+  min-height: 56px;
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.intention-tree-heading > span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.intention-tree-canvas {
+  height: var(--tree-height-desktop);
+  background: var(--tree-background);
+  border-top: 1px solid var(--border);
+  touch-action: none;
+}
+
+.tree-loading {
+  min-height: calc(var(--tree-height-desktop) + 57px);
+  padding: 16px;
+}
+
+.tree-loading .skeleton {
+  margin-top: 16px;
+}
+
+.tree-error {
+  align-items: center;
+  display: flex;
+  justify-content: center;
+  min-height: calc(var(--tree-height-desktop) + 57px);
+  padding: 24px;
+}
+
+.tree-error-content {
+  max-width: 440px;
+}
+
+.tree-error-content h2,
+.tree-error-content p {
+  margin-bottom: 12px;
+}
+
+.intention-tree-canvas .react-flow__background-pattern {
+  stroke: var(--tree-grid);
+}
+
+.intention-tree-canvas .react-flow__edge-path {
+  stroke: var(--tree-edge);
+  stroke-width: 2;
+}
+
+.intention-tree-canvas .react-flow__node {
+  color: var(--tree-foreground);
+  width: 300px;
+}
+
+.tree-node {
+  position: relative;
+  border: 1px solid var(--tree-border);
+  border-radius: var(--radius);
+  background: var(--tree-surface);
+  color: var(--tree-foreground);
+  overflow-wrap: anywhere;
+  padding: 13px;
+}
+
+.tree-intention-node {
+  background: var(--tree-surface-strong);
+}
+
+.tree-query-root-node {
+  display: flex;
+  min-height: 84px;
+  flex-direction: column;
+  justify-content: center;
+  gap: 7px;
+  border-width: 2px;
+  padding: 18px;
+}
+
+.tree-query-root-node > span {
+  color: var(--tree-muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.tree-query-root-node > strong {
+  font-size: 18px;
+  line-height: 1.35;
+}
+
+.tree-question-node[data-state='answering'] {
+  border-color: var(--tree-answering);
+  box-shadow: 0 0 0 1px var(--tree-answering), 0 0 22px color-mix(in srgb, var(--tree-answering), transparent 45%);
+  animation: tree-flare 1.8s ease-in-out infinite;
+}
+
+.tree-question-node[data-answer-issue='true'] {
+  border-color: var(--tree-issue);
+  background: var(--tree-issue-background);
+}
+
+.tree-question-node[data-expanded='true'] {
+  background: var(--tree-surface);
+  box-shadow: 0 14px 34px rgb(15 23 42 / 32%);
+}
+
+.tree-question-node[data-expanded='true'][data-answer-issue='true'] {
+  background: var(--tree-issue-background);
+}
+
+.tree-node-status {
+  align-items: center;
+  display: flex;
+  gap: 7px;
+  margin-bottom: 9px;
+}
+
+.tree-node-status svg {
+  height: 17px;
+  width: 17px;
+}
+
+.tree-question-prompt {
+  display: block;
+  line-height: 1.35;
+}
+
+.tree-details-toggle {
+  width: 100%;
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid var(--tree-border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--tree-surface-strong), white 5%);
+  color: inherit;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 650;
+  margin-top: 10px;
+  padding: 8px 10px;
+  text-align: left;
+}
+
+.tree-details-toggle:hover {
+  border-color: var(--tree-foreground);
+  background: var(--tree-surface-strong);
+}
+
+.tree-details-toggle:focus-visible {
+  outline: 2px solid var(--tree-edge);
+  outline-offset: 2px;
+}
+
+.tree-details-toggle svg {
+  width: 16px;
+  height: 16px;
+}
+
+.answered-question-details {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-top: 1px solid var(--tree-border);
+  color: var(--tree-muted);
+  font-size: 12px;
+  margin-top: 11px;
+  padding-top: 11px;
+}
+
+.answered-question-details dl,
+.answered-question-details dd,
+.answered-question-details p,
+.answered-question-details ul,
+.answered-question-details ol {
+  margin: 0;
+}
+
+.answered-question-details dl > div,
+.answered-question-details > div,
+.answered-question-details > section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.answered-question-details dt,
+.answered-question-details strong {
+  color: var(--tree-foreground);
+  font-weight: 700;
+}
+
+.tree-mini-option-list,
+.tree-mini-choice,
+.tree-mini-ranking-answer,
+.tree-mini-groups,
+.tree-mini-group-options {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tree-mini-option,
+.tree-mini-selected-option,
+.tree-mini-ranking > li,
+.tree-mini-text,
+.tree-mini-group-option {
+  border: 1px solid var(--tree-border);
+  border-radius: 6px;
+  background: var(--tree-surface-strong);
+  color: var(--tree-foreground);
+}
+
+.tree-mini-option,
+.tree-mini-selected-option {
+  align-items: flex-start;
+  display: flex;
+  gap: 7px;
+  padding: 7px 8px;
+}
+
+.tree-mini-option[data-escape='true'] {
+  border-style: dashed;
+}
+
+.tree-mini-option-marker {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 13px;
+  border: 1px solid var(--tree-muted);
+  border-radius: 3px;
+  margin-top: 1px;
+}
+
+.tree-mini-selected-option {
+  border-color: color-mix(in srgb, var(--tree-edge), white 20%);
+}
+
+.tree-mini-selected-option svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+}
+
+.tree-mini-text {
+  display: block;
+  min-height: 34px;
+  padding: 8px 9px;
+}
+
+.tree-mini-ranking {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  list-style: none;
+  padding: 0;
+}
+
+.tree-mini-ranking > li {
+  align-items: center;
+  display: flex;
+  gap: 8px;
+  padding: 6px 8px;
+}
+
+.tree-mini-rank-number {
+  width: 20px;
+  height: 20px;
+  align-items: center;
+  display: inline-flex;
+  flex: 0 0 20px;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--tree-background);
+  color: var(--tree-surface);
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.tree-mini-group {
+  border: 1px solid var(--tree-border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--tree-surface-strong), transparent 12%);
+  padding: 8px;
+}
+
+.tree-mini-group > strong {
+  display: block;
+  margin-bottom: 6px;
+}
+
+.tree-mini-group-option {
+  padding: 6px 7px;
+}
+
+.answered-question-details code {
+  background: var(--tree-surface-strong);
+  color: var(--tree-foreground);
+  display: block;
+  overflow-wrap: anywhere;
+  padding: 8px;
+  white-space: pre-wrap;
+}
+
+.intention-tree-canvas .react-flow__handle {
+  border-color: var(--tree-background);
+  background: var(--tree-edge);
+}
+
+.intention-tree-canvas .tree-hierarchy-handle {
+  top: 28px;
+}
+
+.intention-tree-canvas .react-flow__controls {
+  overflow: hidden;
+  border: 1px solid var(--tree-border);
+  border-radius: 6px;
+  box-shadow: none;
+}
+
+.intention-tree-canvas .react-flow__controls-button {
+  border-color: var(--tree-border);
+  background: var(--tree-surface);
+  color: var(--tree-foreground);
+}
+
+.intention-tree-canvas .react-flow__controls-button:hover {
+  background: var(--tree-surface-strong);
+}
+
+@keyframes tree-flare {
+  0%,
+  100% {
+    box-shadow: 0 0 0 1px var(--tree-answering), 0 0 12px color-mix(in srgb, var(--tree-answering), transparent 60%);
+  }
+  50% {
+    box-shadow: 0 0 0 1px var(--tree-answering), 0 0 25px color-mix(in srgb, var(--tree-answering), transparent 35%);
+  }
 }
 
 .composer,
@@ -233,6 +622,18 @@ select:disabled {
 .field-description {
   margin: 0;
   font-size: 14px;
+}
+
+.clarification-response {
+  border: 0;
+  container-name: clarification-response;
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
 }
 
 .button {
@@ -348,6 +749,16 @@ select:disabled {
   border-color: var(--escape-border);
   border-style: dashed;
   background: var(--card);
+}
+
+.option-row > span:last-child,
+.escape-option > span:last-child {
+  min-width: 0;
+}
+
+.option-row strong,
+.escape-option strong {
+  overflow-wrap: anywhere;
 }
 
 .option-row[aria-pressed='true'] {
@@ -571,12 +982,29 @@ summary {
 
 .assignment-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(150px, 220px);
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .assignment-row span {
   min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.assignment-row select {
+  min-width: 0;
+  width: 100%;
+}
+
+@container clarification-response (max-width: 560px) {
+  .grouping-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .group-divider {
+    height: 1px;
+    min-height: 1px;
+    width: 100%;
+  }
 }
 
 .sr-only {
@@ -639,6 +1067,19 @@ code {
     grid-template-columns: 1fr;
   }
 
+  .session-workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .intention-tree-canvas {
+    height: var(--tree-height-mobile);
+  }
+
+  .tree-loading,
+  .tree-error {
+    min-height: calc(var(--tree-height-mobile) + 57px);
+  }
+
   .context-panel {
     order: -1;
   }
@@ -668,7 +1109,8 @@ code {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .skeleton {
+  .skeleton,
+  .tree-question-node[data-state='answering'] {
     animation: none;
   }
 }

@@ -118,17 +118,51 @@ export interface ResolveInput {
   answer: ClarificationAnswer
 }
 
+export interface IntentionTreeSnapshot {
+  revision: number
+  nodes: IntentionTreeNode[]
+  edges: IntentionTreeEdge[]
+}
+
+export type IntentionTreeNode =
+  | {
+      id: string
+      kind: 'intention'
+      parentId?: string
+      label: string
+      order: number
+    }
+  | {
+      id: string
+      kind: 'question'
+      parentId: string
+      questionId: string
+      prompt: string
+      state: 'answering' | 'answered'
+      order: number
+      sqlSnippet?: string
+    }
+
+export interface IntentionTreeEdge {
+  id: string
+  source: string
+  target: string
+  order: number
+}
+
 export type TurnResponse =
   | {
       sessionId: string
       status: 'needs_clarification'
       questions: ClarificationQuestion[]
+      intentionTree: IntentionTreeSnapshot
       rewrittenQuery?: string
     }
   | {
       sessionId: string
       status: 'ready'
       questions: []
+      intentionTree: IntentionTreeSnapshot
       rewrittenQuery?: string
       sql: string
     }

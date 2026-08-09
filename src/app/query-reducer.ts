@@ -2,6 +2,7 @@ import type {
   ClarificationAnswer,
   ClarificationOption,
   ClarificationQuestion,
+  IntentionTreeSnapshot,
   QueryExecution,
   TurnResponse,
 } from '../services/nl2sql/types'
@@ -31,6 +32,8 @@ export interface QueryState {
   sessionId?: string
   currentQuestion?: ClarificationQuestion
   history: ClarificationRecord[]
+  intentionTree?: IntentionTreeSnapshot
+  pendingSubmission?: ClarificationRecord
   rewrittenQuery?: string
   sql?: string
   execution?: QueryExecution
@@ -83,13 +86,11 @@ export function queryReducer(state: QueryState, action: QueryAction): QueryState
       return {
         ...state,
         status: 'resolving',
-        history: [
-          ...state.history,
-          {
-            question: state.currentQuestion,
-            answer: action.answer,
-          },
-        ],
+        error: undefined,
+        pendingSubmission: {
+          question: state.currentQuestion,
+          answer: action.answer,
+        },
       }
     case 'execute_success':
       return {
@@ -110,7 +111,8 @@ export function queryReducer(state: QueryState, action: QueryAction): QueryState
     case 'request_failed':
       return {
         ...state,
-        status: 'error',
+        status:
+          action.stage === 'resolve' && state.currentQuestion ? 'clarifying' : 'error',
         error: {
           stage: action.stage,
           message: action.message,
@@ -123,12 +125,35 @@ export function queryReducer(state: QueryState, action: QueryAction): QueryState
 }
 
 function applyTurnResponse(state: QueryState, response: TurnResponse): QueryState {
+  if (
+    state.intentionTree &&
+    response.intentionTree.revision <= state.intentionTree.revision
+  ) {
+    return {
+      ...state,
+      status: state.currentQuestion ? 'clarifying' : state.status,
+      error: {
+        stage: 'resolve',
+        message: 'The service returned an outdated clarification turn. Your current answer was preserved.',
+        retryable: true,
+      },
+    }
+  }
+
+  const history = state.pendingSubmission
+    ? [...state.history, state.pendingSubmission]
+    : state.history
+
   if (response.status === 'needs_clarification') {
     return {
       ...state,
       status: 'clarifying',
       sessionId: response.sessionId,
       currentQuestion: response.questions[0],
+      history,
+      intentionTree: response.intentionTree,
+      pendingSubmission: undefined,
+      error: undefined,
       rewrittenQuery: response.rewrittenQuery ?? state.rewrittenQuery,
     }
   }
@@ -138,6 +163,10 @@ function applyTurnResponse(state: QueryState, response: TurnResponse): QueryStat
     status: 'executing',
     sessionId: response.sessionId,
     currentQuestion: undefined,
+    history,
+    intentionTree: response.intentionTree,
+    pendingSubmission: undefined,
+    error: undefined,
     rewrittenQuery: response.rewrittenQuery ?? state.rewrittenQuery,
     sql: response.sql,
   }

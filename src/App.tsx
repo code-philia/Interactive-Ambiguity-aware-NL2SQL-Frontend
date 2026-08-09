@@ -8,7 +8,7 @@ import {
   RotateCcwIcon,
   Trash2Icon,
 } from 'lucide-react'
-import { useEffect, useMemo, useReducer, useState } from 'react'
+import { useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import {
   createInitialQueryState,
   queryReducer,
@@ -23,11 +23,12 @@ import {
   FieldLabel,
 } from './components/ui/field'
 import { Skeleton } from './components/ui/skeleton'
+import { IntentionTreeErrorBoundary } from './components/intention-tree/intention-tree-error-boundary'
+import { IntentionTreePanel } from './components/intention-tree/intention-tree-panel'
 import { createHttpNl2SqlService } from './services/nl2sql/http-service'
 import { createMockNl2SqlService } from './services/nl2sql/mock-service'
 import { isFillInValueValid } from './services/nl2sql/qa-protocol-adapter'
 import type {
-  ClarificationAnswer,
   ClarificationOption,
   ClarificationQuestion,
   DatabaseOption,
@@ -37,18 +38,20 @@ import type {
 type AnswerPayload = Parameters<typeof serializeAnswer>[1]
 
 function App() {
+  const usesMockService = import.meta.env.VITE_API_MODE !== 'http'
   const service = useMemo(
     () =>
-      import.meta.env.VITE_API_MODE === 'http'
-        ? createHttpNl2SqlService()
-        : createMockNl2SqlService({ delayMs: 0 }),
-    [],
+      usesMockService
+        ? createMockNl2SqlService({ delayMs: 0 })
+        : createHttpNl2SqlService(),
+    [usesMockService],
   )
   const [state, dispatch] = useReducer(queryReducer, undefined, createInitialQueryState)
   const [databases, setDatabases] = useState<DatabaseOption[]>([])
   const [databaseId, setDatabaseId] = useState('sports_events_large')
   const [dialect, setDialect] = useState('PostgreSQL')
   const [query, setQuery] = useState('')
+  const requestEpoch = useRef(0)
 
   const selectedDatabase =
     databases.find((database) => database.id === databaseId) ?? databases[0]
@@ -75,11 +78,15 @@ function App() {
 
   useEffect(() => {
     if (state.status !== 'executing' || !state.sessionId || !state.sql) return
+    let cancelled = false
 
     service
       .executeReadonly({ sessionId: state.sessionId, sql: state.sql })
-      .then((execution) => dispatch({ type: 'execute_success', execution }))
+      .then((execution) => {
+        if (!cancelled) dispatch({ type: 'execute_success', execution })
+      })
       .catch((error: ServiceError) => {
+        if (cancelled) return
         if (error.code === 'READ_ONLY_VIOLATION') {
           dispatch({ type: 'execute_blocked', message: error.message })
           return
@@ -91,6 +98,9 @@ function App() {
           retryable: error.retryable,
         })
       })
+    return () => {
+      cancelled = true
+    }
   }, [service, state.sessionId, state.sql, state.status])
 
   function handleDatabaseChange(nextDatabaseId: string) {
@@ -101,6 +111,7 @@ function App() {
 
   async function handleSubmitQuery() {
     if (!canSubmitQuery) return
+    const requestId = ++requestEpoch.current
 
     const submittedQuery = query.trim()
     dispatch({
@@ -116,8 +127,10 @@ function App() {
         dialect,
         query: submittedQuery,
       })
+      if (requestId !== requestEpoch.current) return
       dispatch({ type: 'analyze_success', response })
     } catch (error) {
+      if (requestId !== requestEpoch.current) return
       const serviceError = error as ServiceError
       dispatch({
         type: 'request_failed',
@@ -130,6 +143,7 @@ function App() {
 
   async function handleAnswer(question: ClarificationQuestion, payload: AnswerPayload) {
     if (!state.sessionId) return
+    const requestId = ++requestEpoch.current
 
     const answer = serializeAnswer(question, payload)
     dispatch({ type: 'submit_answer', answer })
@@ -139,8 +153,10 @@ function App() {
         sessionId: state.sessionId,
         answer,
       })
+      if (requestId !== requestEpoch.current) return
       dispatch({ type: 'resolve_success', response })
     } catch (error) {
+      if (requestId !== requestEpoch.current) return
       const serviceError = error as ServiceError
       dispatch({
         type: 'request_failed',
@@ -152,6 +168,7 @@ function App() {
   }
 
   function handleNewQuery() {
+    requestEpoch.current += 1
     dispatch({ type: 'new_query' })
     setQuery('')
   }
@@ -205,12 +222,13 @@ function App() {
             ))}
           </select>
         </label>
+        {usesMockService ? <Badge variant="outline">Fixed mock</Badge> : null}
         <Badge variant="secondary">{state.status}</Badge>
       </section>
 
-      <div className="workspace-grid">
-        <section className="task-panel" aria-live="polite">
-          {canEditQuery ? (
+      <div className="workspace-stack">
+        {canEditQuery ? (
+          <section className="task-panel" aria-live="polite">
             <QueryComposer
               disabled={!canEditQuery}
               query={query}
@@ -218,25 +236,41 @@ function App() {
               onQueryChange={setQuery}
               onSubmit={handleSubmitQuery}
             />
-          ) : null}
-          <StepContent
-            status={state.status}
-            question={state.currentQuestion}
-            sql={state.sql}
-            execution={state.execution}
-            errorMessage={state.error?.message}
-            onAnswer={handleAnswer}
-          />
-        </section>
-
-        <div className="context-stack">
-          {state.submitted ? <OriginalQuery query={state.submitted.query} /> : null}
-          <AnswerProgress
-            history={state.history}
-            currentQuestion={state.currentQuestion}
-            status={state.status}
-          />
-        </div>
+          </section>
+        ) : state.submitted ? (
+          <>
+            <OriginalQuery query={state.submitted.query} />
+            <div className="session-workspace">
+              <section className="task-panel" aria-live="polite">
+                <StepContent
+                  status={state.status}
+                  question={state.currentQuestion}
+                  sql={state.sql}
+                  execution={state.execution}
+                  errorMessage={state.error?.message}
+                  errorStage={state.error?.stage}
+                  onAnswer={handleAnswer}
+                />
+              </section>
+              {state.intentionTree ? (
+                <IntentionTreeErrorBoundary>
+                  <IntentionTreePanel
+                    snapshot={state.intentionTree}
+                    history={state.history}
+                    currentQuestionId={state.currentQuestion?.id}
+                    sessionKey={state.sessionId ?? 'pending-session'}
+                    originalQuery={state.submitted.query}
+                  />
+                </IntentionTreeErrorBoundary>
+              ) : (
+                <section className="intention-tree-panel tree-loading" aria-label="Loading intention tree">
+                  <p className="eyebrow">Answer progress</p>
+                  <Skeleton />
+                </section>
+              )}
+            </div>
+          </>
+        ) : null}
       </div>
     </main>
   )
@@ -267,7 +301,7 @@ function QueryComposer({
             aria-invalid={!disabled && query.length === 0}
             disabled={disabled}
             value={query}
-            placeholder="Show the top 20 most reliable constructors with at least 10 non-retired races, including performance details."
+            placeholder="I need the pancreas waiting list, sorted correctly for all the pending matches.Show me the patient's ID, region, urgency status, the HLA mismatch number, and their rank."
             onChange={(event) => onQueryChange(event.target.value)}
           />
           <FieldDescription>
@@ -294,18 +328,20 @@ interface StepContentProps {
     truncated: boolean
   }
   errorMessage?: string
+  errorStage?: 'analyze' | 'resolve' | 'execute'
   onAnswer: (question: ClarificationQuestion, payload: AnswerPayload) => void
 }
 
-function StepContent({
+export function StepContent({
   status,
   question,
   sql,
   execution,
   errorMessage,
+  errorStage,
   onAnswer,
 }: StepContentProps) {
-  if (status === 'analyzing' || status === 'resolving' || status === 'executing') {
+  if (status === 'analyzing' || status === 'executing') {
     return (
       <section className="step-card">
         <Skeleton />
@@ -314,8 +350,23 @@ function StepContent({
     )
   }
 
-  if (status === 'clarifying' && question) {
-    return <ClarificationCard key={question.id} question={question} onAnswer={onAnswer} />
+  if ((status === 'clarifying' || status === 'resolving') && question) {
+    return (
+      <>
+        {errorStage === 'resolve' && errorMessage ? (
+          <section className="alert" role="alert">
+            <strong>Answer submission failed</strong>
+            <p>{errorMessage}</p>
+          </section>
+        ) : null}
+        <ClarificationCard
+          key={question.id}
+          question={question}
+          disabled={status === 'resolving'}
+          onAnswer={onAnswer}
+        />
+      </>
+    )
   }
 
   if (status === 'success' && sql && execution) {
@@ -334,11 +385,13 @@ function StepContent({
   return null
 }
 
-function ClarificationCard({
+export function ClarificationCard({
   question,
+  disabled = false,
   onAnswer,
 }: {
   question: ClarificationQuestion
+  disabled?: boolean
   onAnswer: (question: ClarificationQuestion, payload: AnswerPayload) => void
 }) {
   return (
@@ -347,12 +400,14 @@ function ClarificationCard({
       <QuestionInstructions question={question} />
       <h2>{question.prompt}</h2>
       {question.description ? <p className="muted">{question.description}</p> : null}
-      {question.type === 'single_choice' || question.type === 'multi_choice' ? (
-        <ChoiceQuestion question={question} onAnswer={onAnswer} />
-      ) : null}
-      {question.type === 'text' ? <FillInQuestion question={question} onAnswer={onAnswer} /> : null}
-      {question.type === 'ranking' ? <RankingQuestion question={question} onAnswer={onAnswer} /> : null}
-      {question.type === 'grouping' ? <GroupingQuestion question={question} onAnswer={onAnswer} /> : null}
+      <fieldset className="clarification-response" disabled={disabled}>
+        {question.type === 'single_choice' || question.type === 'multi_choice' ? (
+          <ChoiceQuestion question={question} onAnswer={onAnswer} />
+        ) : null}
+        {question.type === 'text' ? <FillInQuestion question={question} onAnswer={onAnswer} /> : null}
+        {question.type === 'ranking' ? <RankingQuestion question={question} onAnswer={onAnswer} /> : null}
+        {question.type === 'grouping' ? <GroupingQuestion question={question} onAnswer={onAnswer} /> : null}
+      </fieldset>
     </section>
   )
 }
@@ -773,47 +828,6 @@ function OriginalQuery({ query }: { query: string }) {
       <strong>Original query</strong>
       <p>{query}</p>
     </section>
-  )
-}
-
-function AnswerProgress({
-  history,
-  currentQuestion,
-  status,
-}: {
-  history: Array<{ question: ClarificationQuestion; answer: ClarificationAnswer }>
-  currentQuestion?: ClarificationQuestion
-  status: string
-}) {
-  return (
-    <aside className="context-panel" aria-label="Answer progress">
-      <h2>Answer progress</h2>
-      <div className="progress-summary">
-        <Badge variant="secondary">{history.length} answered</Badge>
-        <span>{status}</span>
-      </div>
-      {currentQuestion ? (
-        <section className="current-step">
-          <strong>Current question</strong>
-          <p>{currentQuestion.prompt}</p>
-        </section>
-      ) : null}
-      <details open>
-        <summary>Clarification history</summary>
-        {history.length === 0 ? (
-          <p className="muted">No clarification answers yet.</p>
-        ) : (
-          <ol className="history-list">
-            {history.map((record, index) => (
-              <li key={`${record.question.id}-${index}`}>
-                <strong>{record.question.prompt}</strong>
-                <span>{record.answer.value}</span>
-              </li>
-            ))}
-          </ol>
-        )}
-      </details>
-    </aside>
   )
 }
 

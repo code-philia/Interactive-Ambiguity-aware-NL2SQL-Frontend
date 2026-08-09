@@ -4,6 +4,7 @@ import type {
   TurnResponse,
 } from './types'
 import { mapQaProtocolQuestion } from './qa-protocol-adapter'
+import { normalizeIntentionTree } from './intention-tree-adapter'
 
 interface AmbiSqlAnalyzeResponse {
   session_id?: string
@@ -23,6 +24,7 @@ interface AmbiSqlAnalyzeResponse {
 
 export function mapAmbiSqlAnalyzeResponse(
   response: AmbiSqlAnalyzeResponse,
+  rawIntentionTree: unknown,
 ): TurnResponse {
   const sessionId = response.session_id ?? 'unknown-session'
   const isClarified =
@@ -33,15 +35,30 @@ export function mapAmbiSqlAnalyzeResponse(
       sessionId,
       status: 'ready',
       questions: [],
+      intentionTree: normalizeIntentionTree(rawIntentionTree, 'ready'),
       sql: response.sql_statement_final ?? response.sql_statement ?? '',
       rewrittenQuery: response.rewritten_question,
     }
   }
 
+  const questions = (response.ambiguities ?? []).map(mapAmbiguity)
+  if (questions.length !== 1) {
+    throw {
+      code: 'VALIDATION_ERROR',
+      message: 'The frontend requires exactly one current clarification question.',
+      retryable: true,
+    } satisfies ServiceError
+  }
+
   return {
     sessionId,
     status: 'needs_clarification',
-    questions: (response.ambiguities ?? []).map(mapAmbiguity),
+    questions,
+    intentionTree: normalizeIntentionTree(
+      rawIntentionTree,
+      'needs_clarification',
+      questions[0]!.id,
+    ),
     rewrittenQuery: response.rewritten_question,
   }
 }
