@@ -1,16 +1,101 @@
+export type DatabaseSource = 'preconfigured' | 'import' | 'external_connection'
+
+export type DatabaseStatus = 'initializing' | 'ready' | 'failed'
+
 export interface DatabaseOption {
   id: string
   name: string
   dialects: string[]
+  source: DatabaseSource
+  status: DatabaseStatus
+  createdAt?: string
+  statusMessage?: string
   schema: Array<{
     table: string
+    quotedName?: string
     columns: Array<{
       name: string
+      quotedName?: string
       dataType?: string
       description?: string
+      nullable?: boolean
+      isPrimaryKey?: boolean
+      references?: {
+        table: string
+        column: string
+      }
     }>
   }>
 }
+
+export type ImportDatabaseDialect = 'PostgreSQL' | 'MySQL' | 'SQLite'
+
+export interface ImportDatabaseInput {
+  file: File
+  dialect: ImportDatabaseDialect
+  displayName: string
+}
+
+export type ImportJobStatus =
+  | 'uploaded'
+  | 'validating'
+  | 'restoring'
+  | 'introspecting'
+  | 'ready'
+  | 'failed'
+
+export type ExternalDatabaseDialect = 'PostgreSQL' | 'MySQL'
+
+export interface ConnectDatabaseInput {
+  dialect: ExternalDatabaseDialect
+  displayName: string
+  host: string
+  port: number
+  database: string
+  schema?: string
+  username: string
+  password: string
+  tlsMode: string
+}
+
+export type ConnectionJobStatus =
+  | 'validating'
+  | 'connecting'
+  | 'introspecting'
+  | 'ready'
+  | 'failed'
+
+export interface DatabaseJobInput {
+  jobId: string
+}
+
+export interface RemoveDatabaseInput {
+  databaseId: string
+}
+
+export interface DatabaseSetupResult {
+  id: string
+  name: string
+  dialect: ImportDatabaseDialect
+  source: 'import' | 'external_connection'
+}
+
+export interface DatabaseSetupError {
+  code: string
+  message: string
+}
+
+export interface DatabaseSetupJob<Status extends string> {
+  jobId: string
+  status: Status
+  progress?: number
+  message?: string
+  database?: DatabaseSetupResult
+  error?: DatabaseSetupError
+}
+
+export type ImportDatabaseJob = DatabaseSetupJob<ImportJobStatus>
+export type ConnectionDatabaseJob = DatabaseSetupJob<ConnectionJobStatus>
 
 export interface AnalyzeInput {
   databaseId: string
@@ -113,10 +198,26 @@ export type ClarificationAnswer =
       value: string
     }
 
-export interface ResolveInput {
-  sessionId: string
+export interface ClarificationRecord {
+  question: ClarificationQuestion
   answer: ClarificationAnswer
 }
+
+export type SpeculationDraft =
+  | { type: 'choice'; selectedOptionIds: string[] }
+  | { type: 'text'; value: string }
+  | {
+      type: 'ranking'
+      status: 'modified' | 'explicitly_accepted'
+      orderOptionIds: string[]
+      escapeOptionId?: string
+    }
+  | {
+      type: 'grouping'
+      groups: Record<string, string[]>
+      escapeOptionId?: string
+      complete: boolean
+    }
 
 export interface IntentionTreeSnapshot {
   revision: number
@@ -150,22 +251,108 @@ export interface IntentionTreeEdge {
   order: number
 }
 
-export type TurnResponse =
+export interface ResultColumn {
+  key: string
+  label: string
+  dataType?: string
+}
+
+export interface ResultPage {
+  rows: Array<Record<string, unknown>>
+  nextCursor?: string
+  loadedRowCount: number
+}
+
+export interface ResultSetDescriptor {
+  resultSetId: string
+  columns: ResultColumn[]
+  firstPage: ResultPage
+  totalRowCount?: number
+}
+
+export type ChartType = 'bar' | 'line' | 'scatter' | 'pie'
+
+export interface ChartSpec {
+  id: string
+  type: ChartType
+  title: string
+  description?: string
+  x?: { field: string; label: string }
+  y?: Array<{ field: string; label: string }>
+  category?: { field: string; label: string }
+  series?: { field: string; label: string }
+  values: Array<Record<string, string | number | null>>
+}
+
+export interface TextHighlightRange {
+  start: number
+  end: number
+}
+
+export interface ProjectionBundle {
+  queryText: string
+  queryTextHighlights: TextHighlightRange[]
+  result: ResultSetDescriptor
+  chart: ChartSpec | null
+  chartUnavailableReason?: string
+}
+
+export type SessionTurnResponse =
   | {
       sessionId: string
+      revision: number
       status: 'needs_clarification'
-      questions: ClarificationQuestion[]
+      currentQuestion: ClarificationQuestion
+      history: ClarificationRecord[]
       intentionTree: IntentionTreeSnapshot
-      rewrittenQuery?: string
+      committedProjection: ProjectionBundle
+      canUndo: boolean
     }
   | {
       sessionId: string
+      revision: number
       status: 'ready'
-      questions: []
+      currentQuestion?: undefined
+      history: ClarificationRecord[]
       intentionTree: IntentionTreeSnapshot
-      rewrittenQuery?: string
-      sql: string
+      committedProjection: ProjectionBundle
+      canUndo: boolean
     }
+
+export interface SpeculateInput {
+  sessionId: string
+  baseRevision: number
+  questionId: string
+  draft: SpeculationDraft
+  clientRequestId: string
+}
+
+export interface SpeculateResponse {
+  sessionId: string
+  baseRevision: number
+  questionId: string
+  clientRequestId: string
+  speculationId: string
+  projection: ProjectionBundle
+}
+
+export interface ResolveInput {
+  sessionId: string
+  expectedRevision: number
+  answer: ClarificationAnswer
+  basedOnSpeculationId?: string
+}
+
+export interface UndoInput {
+  sessionId: string
+  expectedRevision: number
+}
+
+export interface ResultPageInput {
+  sessionId: string
+  resultSetId: string
+  cursor: string
+}
 
 export interface ExecuteInput {
   sessionId: string
@@ -173,11 +360,7 @@ export interface ExecuteInput {
 }
 
 export interface QueryExecution {
-  columns: Array<{
-    key: string
-    label: string
-    dataType?: string
-  }>
+  columns: ResultColumn[]
   rows: Array<Record<string, unknown>>
   rowCount: number
   truncated: boolean
@@ -191,6 +374,15 @@ export interface ServiceError {
     | 'VALIDATION_ERROR'
     | 'READ_ONLY_VIOLATION'
     | 'EXECUTION_ERROR'
+    | 'STALE_REVISION'
+    | 'SPECULATION_UNAVAILABLE'
+    | 'RESULT_PAGE_EXPIRED'
+    | 'UNDO_NOT_AVAILABLE'
+    | 'RATE_LIMITED'
+    | 'INVALID_PROJECTION'
+    | 'DATABASE_JOB_NOT_FOUND'
+    | 'DATABASE_NOT_FOUND'
+    | 'DATABASE_IN_USE'
     | 'UNKNOWN_ERROR'
   message: string
   retryable: boolean
@@ -198,7 +390,15 @@ export interface ServiceError {
 
 export interface Nl2SqlService {
   listDatabases(): Promise<DatabaseOption[]>
-  analyze(input: AnalyzeInput): Promise<TurnResponse>
-  resolve(input: ResolveInput): Promise<TurnResponse>
-  executeReadonly(input: ExecuteInput): Promise<QueryExecution>
+  importDatabase(input: ImportDatabaseInput, signal?: AbortSignal): Promise<ImportDatabaseJob>
+  getImportJob(input: DatabaseJobInput, signal?: AbortSignal): Promise<ImportDatabaseJob>
+  connectDatabase(input: ConnectDatabaseInput, signal?: AbortSignal): Promise<ConnectionDatabaseJob>
+  getConnectionJob(input: DatabaseJobInput, signal?: AbortSignal): Promise<ConnectionDatabaseJob>
+  removeDatabase(input: RemoveDatabaseInput, signal?: AbortSignal): Promise<void>
+  analyze(input: AnalyzeInput, signal?: AbortSignal): Promise<SessionTurnResponse>
+  speculate(input: SpeculateInput, signal?: AbortSignal): Promise<SpeculateResponse>
+  getResultPage(input: ResultPageInput, signal?: AbortSignal): Promise<ResultPage>
+  resolve(input: ResolveInput, signal?: AbortSignal): Promise<SessionTurnResponse>
+  undoLast(input: UndoInput, signal?: AbortSignal): Promise<SessionTurnResponse>
+  executeReadonly(input: ExecuteInput, signal?: AbortSignal): Promise<QueryExecution>
 }

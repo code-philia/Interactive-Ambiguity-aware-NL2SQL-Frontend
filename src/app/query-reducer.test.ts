@@ -1,67 +1,16 @@
 import { describe, expect, it } from 'vitest'
-import {
-  createInitialQueryState,
-  queryReducer,
-  serializeAnswer,
-} from './query-reducer'
+import { buildCommittedProjection } from '../mocks/pancreas-projections'
 import { mapQaProtocolQuestion } from '../services/nl2sql/qa-protocol-adapter'
+import type { SessionTurnResponse } from '../services/nl2sql/types'
+import { createInitialQueryState, queryReducer, serializeAnswer } from './query-reducer'
 
-const singleChoiceQuestion = mapQaProtocolQuestion(
-  {
-    question_type: 'choice',
-    text: 'Which revenue metric should be used?',
-    multi: false,
-    options: ['Gross revenue', 'Net revenue'],
-  },
-  'metric',
-)
+const question = mapQaProtocolQuestion({
+  question_type: 'choice',
+  text: 'Which revenue metric should be used?',
+  options: ['Gross revenue', 'Net revenue'],
+}, 'metric')
 
-const rankingQuestion = mapQaProtocolQuestion(
-  {
-    question_type: 'ranking',
-    text: 'Rank output fields.',
-    options: ['Name', 'Reliability rate'],
-  },
-  'ranking',
-)
-
-const groupingQuestion = mapQaProtocolQuestion(
-  {
-    question_type: 'grouping',
-    text: 'Group statuses.',
-    options: ['NULL', 'Engine failure'],
-  },
-  'grouping',
-)
-
-const snapshot0 = {
-  revision: 0,
-  nodes: [
-    { id: 'intention-metric', kind: 'intention' as const, label: 'Choose metric', order: 1 },
-    {
-      id: 'tree-question-metric',
-      kind: 'question' as const,
-      parentId: 'intention-metric',
-      questionId: 'metric',
-      prompt: singleChoiceQuestion.prompt,
-      state: 'answering' as const,
-      order: 1,
-    },
-  ],
-  edges: [
-    { id: 'edge-metric', source: 'intention-metric', target: 'tree-question-metric', order: 1 },
-  ],
-}
-
-const snapshot1 = {
-  revision: 1,
-  nodes: snapshot0.nodes.map((node) =>
-    node.kind === 'question' ? { ...node, state: 'answered' as const } : node,
-  ),
-  edges: snapshot0.edges,
-}
-
-const grossRevenueAnswer = {
+const answer = {
   questionId: 'metric',
   source: 'choice' as const,
   selectedOptionIds: ['option-0'],
@@ -69,196 +18,166 @@ const grossRevenueAnswer = {
   value: 'Gross revenue',
 }
 
-describe('queryReducer', () => {
-  it('locks the submitted query while analyze is running', () => {
-    const state = queryReducer(
-      createInitialQueryState(),
+function snapshot(revision: number, state: 'answering' | 'answered') {
+  return {
+    revision,
+    nodes: [
+      { id: 'intent', kind: 'intention' as const, label: 'Choose metric', order: 1 },
       {
-        type: 'submit_query',
-        databaseId: 'commerce',
-        dialect: 'PostgreSQL',
-        query: 'Show revenue by region',
+        id: 'tree-question',
+        kind: 'question' as const,
+        parentId: 'intent',
+        questionId: 'metric',
+        prompt: question.prompt,
+        state,
+        order: 1,
       },
-    )
+    ],
+    edges: [{ id: 'edge', source: 'intent', target: 'tree-question', order: 1 }],
+  }
+}
 
-    expect(state.status).toBe('analyzing')
-    expect(state.submitted?.query).toBe('Show revenue by region')
-    expect(state.submitted?.databaseId).toBe('commerce')
+function clarificationResponse(revision = 0): SessionTurnResponse {
+  return {
+    sessionId: 's1',
+    revision,
+    status: 'needs_clarification',
+    currentQuestion: question,
+    history: [],
+    intentionTree: snapshot(revision, 'answering'),
+    committedProjection: buildCommittedProjection(`committed-${revision}`, 0).projection,
+    canUndo: false,
+  }
+}
+
+function readyResponse(revision = 1): SessionTurnResponse {
+  return {
+    sessionId: 's1',
+    revision,
+    status: 'ready',
+    history: [{ question, answer }],
+    intentionTree: snapshot(revision, 'answered'),
+    committedProjection: buildCommittedProjection(`committed-${revision}`, 1).projection,
+    canUndo: true,
+  }
+}
+
+function reducerReadyState(revision = 1) {
+  const analyzing = queryReducer(createInitialQueryState(), {
+    type: 'submit_query', databaseId: 'd', dialect: 'PostgreSQL', query: 'q',
   })
+  const clarifying = queryReducer(analyzing, {
+    type: 'analyze_success', response: clarificationResponse(),
+  })
+  return queryReducer(
+    queryReducer(clarifying, { type: 'submit_answer', answer }),
+    { type: 'resolve_success', response: readyResponse(revision) },
+  )
+}
 
-  it('stores analyze tree and defers history until resolve succeeds', () => {
-    const analyzing = queryReducer(
-      createInitialQueryState(),
-      {
-        type: 'submit_query',
-        databaseId: 'commerce',
-        dialect: 'PostgreSQL',
-        query: 'Show revenue by region',
-      },
-    )
-    const clarifying = queryReducer(analyzing, {
-      type: 'analyze_success',
-      response: {
-        sessionId: 's1',
-        status: 'needs_clarification',
-        questions: [singleChoiceQuestion],
-        intentionTree: snapshot0,
-      },
+describe('queryReducer phase 5 session state', () => {
+  it('stores an authoritative analyze view and keeps history pending until resolve succeeds', () => {
+    const analyzing = queryReducer(createInitialQueryState(), {
+      type: 'submit_query', databaseId: 'commerce', dialect: 'PostgreSQL', query: 'Show revenue',
     })
-    const resolving = queryReducer(clarifying, {
-      type: 'submit_answer',
-      answer: grossRevenueAnswer,
-    })
-
-    expect(clarifying.intentionTree).toEqual(snapshot0)
-    expect(resolving.status).toBe('resolving')
+    const clarifying = queryReducer(analyzing, { type: 'analyze_success', response: clarificationResponse() })
+    const resolving = queryReducer(clarifying, { type: 'submit_answer', answer })
+    expect(clarifying).toMatchObject({ status: 'clarifying', revision: 0, canUndo: false })
     expect(resolving.history).toHaveLength(0)
-    expect(resolving.pendingSubmission?.answer.value).toBe('Gross revenue')
-    expect(resolving.intentionTree).toEqual(snapshot0)
+    expect(resolving.pendingSubmission?.answer).toEqual(answer)
 
-    const resolved = queryReducer(resolving, {
-      type: 'resolve_success',
-      response: {
-        sessionId: 's1',
-        status: 'ready',
-        questions: [],
-        intentionTree: snapshot1,
-        sql: 'select 1',
-      },
-    })
-
-    expect(resolved.history).toEqual([
-      { question: singleChoiceQuestion, answer: grossRevenueAnswer },
-    ])
-    expect(resolved.pendingSubmission).toBeUndefined()
-    expect(resolved.intentionTree).toEqual(snapshot1)
+    const ready = queryReducer(resolving, { type: 'resolve_success', response: readyResponse() })
+    expect(ready).toMatchObject({ status: 'ready', revision: 1, canUndo: true })
+    expect(ready.history).toEqual([{ question, answer }])
+    expect(ready.pendingSubmission).toBeUndefined()
   })
 
-  it('keeps the old question, tree, and pending answer when resolve fails', () => {
-    const resolving = {
-      ...createInitialQueryState(),
-      status: 'resolving' as const,
+  it('accepts only a speculation correlated to the current session, revision, question, request, and draft', () => {
+    const state = queryReducer(
+      queryReducer(createInitialQueryState(), {
+        type: 'submit_query', databaseId: 'commerce', dialect: 'PostgreSQL', query: 'Show revenue',
+      }),
+      { type: 'analyze_success', response: clarificationResponse() },
+    )
+    const loading = queryReducer(state, {
+      type: 'speculate_started',
+      requestId: 2,
+      clientRequestId: 'preview-2',
       sessionId: 's1',
-      currentQuestion: singleChoiceQuestion,
-      intentionTree: snapshot0,
-      pendingSubmission: { question: singleChoiceQuestion, answer: grossRevenueAnswer },
-    }
+      baseRevision: 0,
+      questionId: 'metric',
+      draftFingerprint: 'draft-b',
+    })
+    const stale = queryReducer(loading, {
+      type: 'speculate_success',
+      requestId: 1,
+      draftFingerprint: 'draft-a',
+      response: {
+        sessionId: 's1', baseRevision: 0, questionId: 'metric', clientRequestId: 'preview-1',
+        speculationId: 'old', projection: buildCommittedProjection('old', 0).projection,
+      },
+    })
+    expect(stale.speculation?.status).toBe('loading')
 
+    const accepted = queryReducer(stale, {
+      type: 'speculate_success',
+      requestId: 2,
+      draftFingerprint: 'draft-b',
+      response: {
+        sessionId: 's1', baseRevision: 0, questionId: 'metric', clientRequestId: 'preview-2',
+        speculationId: 'new', projection: buildCommittedProjection('new', 1).projection,
+      },
+    })
+    expect(accepted.speculation).toMatchObject({ status: 'success', speculationId: 'new' })
+    expect(accepted.history).toEqual(state.history)
+    expect(accepted.intentionTree).toEqual(state.intentionTree)
+    expect(accepted.revision).toBe(0)
+  })
+
+  it('keeps the committed view and valid preview when resolve fails', () => {
+    const clarifying = queryReducer(
+      queryReducer(createInitialQueryState(), {
+        type: 'submit_query', databaseId: 'commerce', dialect: 'PostgreSQL', query: 'Show revenue',
+      }),
+      { type: 'analyze_success', response: clarificationResponse() },
+    )
+    const resolving = queryReducer(clarifying, { type: 'submit_answer', answer })
     const failed = queryReducer(resolving, {
       type: 'request_failed',
       stage: 'resolve',
-      message: 'Temporary failure',
-      retryable: true,
+      error: { code: 'NETWORK_ERROR', message: 'Temporary failure', retryable: true },
     })
-
-    expect(failed.currentQuestion).toEqual(singleChoiceQuestion)
-    expect(failed.intentionTree).toEqual(snapshot0)
-    expect(failed.pendingSubmission).toEqual(resolving.pendingSubmission)
-    expect(failed.history).toHaveLength(0)
     expect(failed.status).toBe('clarifying')
+    expect(failed.currentQuestion).toEqual(question)
+    expect(failed.intentionTree).toEqual(clarifying.intentionTree)
+    expect(failed.history).toHaveLength(0)
   })
 
-  it('rejects an older turn atomically instead of mixing its question with the current tree', () => {
-    const resolving = {
-      ...createInitialQueryState(),
-      status: 'resolving' as const,
-      sessionId: 's1',
-      currentQuestion: singleChoiceQuestion,
-      intentionTree: snapshot1,
-      pendingSubmission: { question: singleChoiceQuestion, answer: grossRevenueAnswer },
-    }
-    const state = queryReducer(
-      resolving,
-      {
-        type: 'resolve_success',
-        response: {
-          sessionId: 's1',
-          status: 'ready',
-          questions: [],
-          intentionTree: snapshot0,
-          sql: 'select 1',
-        },
-      },
-    )
-
-    expect(state).toMatchObject({
-      ...resolving,
-      status: 'clarifying',
-      error: {
-        stage: 'resolve',
-        retryable: true,
-      },
+  it('fully replaces state on Undo while revision increases and logical progress decreases', () => {
+    const ready = reducerReadyState()
+    const undoing = queryReducer(ready, { type: 'undo_started' })
+    const restored = queryReducer(undoing, {
+      type: 'undo_success',
+      response: clarificationResponse(2),
     })
-    expect(state.error?.message).toMatch(/outdated/i)
+    expect(undoing.status).toBe('undoing')
+    expect(restored).toMatchObject({ status: 'clarifying', revision: 2, canUndo: false })
+    expect(restored.history).toHaveLength(0)
+    expect(restored.currentQuestion?.id).toBe('metric')
   })
 
-  it('moves ready responses into executing after SQL is available', () => {
-    const state = queryReducer(
-      {
-        ...createInitialQueryState(),
-        status: 'resolving',
-        sessionId: 's1',
-        currentQuestion: singleChoiceQuestion,
-      },
-      {
-        type: 'resolve_success',
-        response: {
-          sessionId: 's1',
-          status: 'ready',
-          questions: [],
-          intentionTree: snapshot1,
-          rewrittenQuery: 'Show gross revenue by region',
-          sql: 'select region, sum(gross_revenue) from orders group by region',
-        },
-      },
-    )
-
-    expect(state.status).toBe('executing')
-    expect(state.sql).toContain('gross_revenue')
-    expect(state.rewrittenQuery).toBe('Show gross revenue by region')
+  it('rejects a mutation response whose revision did not advance', () => {
+    const current = reducerReadyState(3)
+    const stale = queryReducer(current, { type: 'undo_success', response: readyResponse(3) })
+    expect(stale.revision).toBe(3)
+    expect(stale.error).toMatchObject({ code: 'STALE_REVISION', stage: 'undo' })
   })
 })
 
 describe('serializeAnswer', () => {
-  it('serializes choice answers as protocol indices', () => {
-    expect(serializeAnswer(singleChoiceQuestion, { selectedOptionIds: ['option-1'] })).toEqual({
-      questionId: 'metric',
-      source: 'choice',
-      selectedOptionIds: ['option-1'],
-      selectedIndices: [1],
-      value: 'Net revenue',
-    })
-  })
-
-  it('serializes ranking and grouping answers without rationale', () => {
-    expect(
-      serializeAnswer(rankingQuestion, {
-        orderOptionIds: ['option-1', 'option-0'],
-      }),
-    ).toMatchObject({
-      source: 'ranking',
-      order: [1, 0],
-    })
-
-    expect(
-      serializeAnswer(groupingQuestion, {
-        groups: {
-          Finished: ['option-0'],
-          Retired: ['option-1'],
-        },
-      }),
-    ).toEqual({
-      questionId: 'grouping',
-      source: 'grouping',
-      groups: {
-        Finished: ['option-0'],
-        Retired: ['option-1'],
-      },
-      backendGroups: {
-        Finished: [0],
-        Retired: [1],
-      },
-      value: 'Finished: 1, Retired: 1',
+  it('preserves backend indices for choice answers', () => {
+    expect(serializeAnswer(question, { selectedOptionIds: ['option-1'] })).toMatchObject({
+      source: 'choice', selectedOptionIds: ['option-1'], selectedIndices: [1], value: 'Net revenue',
     })
   })
 })

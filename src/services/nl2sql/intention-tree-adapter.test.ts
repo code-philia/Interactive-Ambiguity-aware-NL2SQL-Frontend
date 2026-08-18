@@ -73,6 +73,57 @@ describe('normalizeIntentionTree', () => {
         ],
       },
     ],
+    [
+      'duplicate question ids',
+      {
+        ...validSnapshot,
+        nodes: [
+          ...validSnapshot.nodes,
+          {
+            id: 'question-copy',
+            kind: 'question',
+            parentId: 'intention-1',
+            questionId: 'question-1',
+            prompt: 'Duplicate question identity',
+            state: 'answered',
+            order: 2,
+          },
+        ],
+      },
+    ],
+    [
+      'a parent cycle',
+      {
+        ...validSnapshot,
+        nodes: [
+          { ...validSnapshot.nodes[0], parentId: 'intention-child' },
+          {
+            id: 'intention-child',
+            kind: 'intention',
+            parentId: 'intention-1',
+            label: 'Cycle child',
+            order: 1,
+          },
+          validSnapshot.nodes[1],
+        ],
+      },
+    ],
+    [
+      'a question used as a parent',
+      {
+        ...validSnapshot,
+        nodes: [
+          ...validSnapshot.nodes,
+          {
+            id: 'intention-child',
+            kind: 'intention',
+            parentId: 'question-1',
+            label: 'Invalid child',
+            order: 1,
+          },
+        ],
+      },
+    ],
   ])('rejects %s', (_name, raw) => {
     expect(() =>
       normalizeIntentionTree(raw, 'needs_clarification', 'question-1'),

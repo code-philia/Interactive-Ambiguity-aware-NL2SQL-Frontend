@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from 'react'
+import { forwardRef, type ButtonHTMLAttributes } from 'react'
 import { cn } from '../../lib/utils'
 
 type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -6,17 +6,18 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   size?: 'default' | 'sm'
 }
 
-export function Button({
+export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button({
   className,
   variant = 'default',
   size = 'default',
   ...props
-}: ButtonProps) {
+}: ButtonProps, ref) {
   return (
     <button
       className={cn('button', `button-${variant}`, `button-${size}`, className)}
+      ref={ref}
       type="button"
       {...props}
     />
   )
-}
+})

@@ -5,18 +5,24 @@ export const databaseCatalog: DatabaseOption[] = [
     id: 'transplant_allocation',
     name: 'Transplant Allocation',
     dialects: ['PostgreSQL'],
+    source: 'preconfigured',
+    status: 'ready',
     schema: [],
   },
   {
     id: 'sports_events_large',
     name: 'Sports Events Large',
     dialects: ['PostgreSQL'],
+    source: 'preconfigured',
+    status: 'ready',
     schema: [],
   },
   {
     id: 'commerce',
     name: 'Commerce Analytics',
     dialects: ['PostgreSQL', 'SQLite'],
+    source: 'preconfigured',
+    status: 'ready',
     schema: [
       {
         table: 'orders',
@@ -41,6 +47,8 @@ export const databaseCatalog: DatabaseOption[] = [
     id: 'support',
     name: 'Support Tickets',
     dialects: ['PostgreSQL'],
+    source: 'preconfigured',
+    status: 'ready',
     schema: [
       {
         table: 'tickets',

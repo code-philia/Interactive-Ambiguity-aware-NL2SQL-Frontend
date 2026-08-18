@@ -19,16 +19,26 @@ export function normalizeIntentionTree(
   const nodes = raw.nodes.map(normalizeNode)
   const edges = raw.edges.map(normalizeEdge)
   const nodeIds = new Set<string>()
+  const nodeById = new Map<string, IntentionTreeNode>()
+  const questionIds = new Set<string>()
 
   for (const node of nodes) {
     if (nodeIds.has(node.id)) invalid(`Duplicate intention tree node id: ${node.id}`)
     nodeIds.add(node.id)
+    nodeById.set(node.id, node)
+    if (node.kind === 'question') {
+      if (questionIds.has(node.questionId)) {
+        invalid(`Duplicate intention tree question id: ${node.questionId}`)
+      }
+      questionIds.add(node.questionId)
+    }
   }
 
   for (const node of nodes) {
     if (node.parentId && !nodeIds.has(node.parentId)) {
       invalid(`Unknown intention tree parent: ${node.parentId}`)
     }
+    validateParentChain(node, nodeById)
   }
 
   const edgeIds = new Set<string>()
@@ -54,6 +64,30 @@ export function normalizeIntentionTree(
   }
 
   return { revision: raw.revision, nodes, edges }
+}
+
+function validateParentChain(
+  start: IntentionTreeNode,
+  nodeById: Map<string, IntentionTreeNode>,
+) {
+  const visited = new Set<string>()
+  let node = start
+
+  while (node.parentId) {
+    if (visited.has(node.id)) invalid(`Intention tree parent cycle includes: ${node.id}`)
+    visited.add(node.id)
+    const parent = nodeById.get(node.parentId)
+    if (!parent) invalid(`Unknown intention tree parent: ${node.parentId}`)
+    if (parent.kind !== 'intention') {
+      invalid(`Intention tree parent must be an intention: ${parent.id}`)
+    }
+    node = parent
+  }
+
+  if (visited.has(node.id)) invalid(`Intention tree parent cycle includes: ${node.id}`)
+  if (node.kind !== 'intention') {
+    invalid(`Intention tree node does not reach a top-level intention: ${start.id}`)
+  }
 }
 
 function normalizeNode(raw: unknown): IntentionTreeNode {

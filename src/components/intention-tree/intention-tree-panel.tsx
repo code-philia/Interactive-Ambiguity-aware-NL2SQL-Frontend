@@ -1,186 +1,152 @@
-import {
-  Background,
-  BackgroundVariant,
-  ReactFlow,
-  ReactFlowProvider,
-  useReactFlow,
-  type EdgeTypes,
-  type NodeTypes,
-} from '@xyflow/react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Undo2Icon } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ClarificationRecord } from '../../app/query-reducer'
-import type { IntentionTreeSnapshot } from '../../services/nl2sql/types'
-import { HierarchyEdge } from './hierarchy-edge'
-import { IntentionTreeNodeView } from './intention-tree-node'
-import { QueryRootNode } from './query-root-node'
-import { QuestionTreeNode } from './question-tree-node'
-import { TreeControls } from './tree-controls'
-import { layoutIntentionTree, type TreeFlowNode } from './tree-layout'
-
-const nodeTypes = {
-  queryRoot: QueryRootNode,
-  intention: IntentionTreeNodeView,
-  question: QuestionTreeNode,
-} satisfies NodeTypes
-
-const edgeTypes = {
-  hierarchy: HierarchyEdge,
-} satisfies EdgeTypes
+import type {
+  ClarificationQuestion,
+  IntentionTreeSnapshot,
+  SpeculationDraft,
+} from '../../services/nl2sql/types'
+import type { AnswerPayload } from '../clarification/clarification-card'
+import { Button } from '../ui/button'
+import { buildIndentedTree } from './build-indented-tree'
+import { IntentionTreeItemView } from './intention-tree-item'
 
 export function IntentionTreePanel({
   snapshot,
   history,
-  currentQuestionId,
+  currentQuestion,
+  resolving,
   sessionKey,
   originalQuery,
+  canUndo = false,
+  undoing = false,
+  onAnswer,
+  onDraftChange,
+  onUndo,
 }: {
   snapshot: IntentionTreeSnapshot
   history: ClarificationRecord[]
-  currentQuestionId?: string
+  currentQuestion?: ClarificationQuestion
+  resolving: boolean
   sessionKey: string
-  originalQuery: string
+  originalQuery?: string
+  canUndo?: boolean
+  undoing?: boolean
+  onAnswer: (question: ClarificationQuestion, payload: AnswerPayload) => void
+  onDraftChange?: (question: ClarificationQuestion, draft?: SpeculationDraft) => void
+  onUndo?: () => void
 }) {
+  const [userExpandedIntentionIds, setUserExpandedIntentionIds] = useState<Set<string>>(new Set())
   const [expandedQuestionIds, setExpandedQuestionIds] = useState<Set<string>>(new Set())
+  const currentHeadingRef = useRef<HTMLHeadingElement>(null)
+  const previousQuestionId = useRef<string | undefined>(undefined)
+  const model = useMemo(
+    () => buildIndentedTree(snapshot, currentQuestion?.id),
+    [currentQuestion?.id, snapshot],
+  )
+  const recordsByQuestionId = useMemo(
+    () => new Map(history.map((record) => [record.question.id, record])),
+    [history],
+  )
 
   useEffect(() => {
+    setUserExpandedIntentionIds(new Set())
     setExpandedQuestionIds(new Set())
   }, [sessionKey])
 
-  const toggleQuestion = useCallback((questionId: string) => {
-    setExpandedQuestionIds((current) => {
-      const next = new Set(current)
-      if (next.has(questionId)) next.delete(questionId)
-      else next.add(questionId)
-      return next
-    })
-  }, [])
+  useEffect(() => {
+    const intentionIds = new Set(
+      snapshot.nodes.filter((node) => node.kind === 'intention').map((node) => node.id),
+    )
+    const questionIds = new Set(
+      snapshot.nodes.filter((node) => node.kind === 'question').map((node) => node.questionId),
+    )
+    setUserExpandedIntentionIds((current) => intersect(current, intentionIds))
+    setExpandedQuestionIds((current) => intersect(current, questionIds))
+  }, [snapshot])
 
-  const layout = useMemo(
-    () => layoutIntentionTree(
-      snapshot,
-      history,
-      expandedQuestionIds,
-      toggleQuestion,
-      originalQuery,
-    ),
-    [expandedQuestionIds, history, originalQuery, snapshot, toggleQuestion],
-  )
+  useEffect(() => {
+    if (!currentQuestion || previousQuestionId.current === currentQuestion.id) return
+    previousQuestionId.current = currentQuestion.id
+    const heading = currentHeadingRef.current
+    if (!heading) return
+    heading.focus()
+    if (typeof heading.scrollIntoView !== 'function') return
+    const reducedMotion = typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    heading.scrollIntoView({
+      block: 'center',
+      behavior: reducedMotion ? 'auto' : 'smooth',
+    })
+  }, [currentQuestion])
+
+  function toggleIntention(intentionId: string) {
+    setUserExpandedIntentionIds((current) => toggleSetValue(current, intentionId))
+  }
+
+  function toggleQuestion(questionId: string) {
+    setExpandedQuestionIds((current) => toggleSetValue(current, questionId))
+  }
+
+  const items = model.items.map((item) => (
+    <IntentionTreeItemView
+      key={item.node.id}
+      item={item}
+      recordsByQuestionId={recordsByQuestionId}
+      currentQuestion={currentQuestion}
+      resolving={resolving}
+      expandedIntentionIds={userExpandedIntentionIds}
+      expandedQuestionIds={expandedQuestionIds}
+      currentHeadingRef={currentHeadingRef}
+      onToggleIntention={toggleIntention}
+      onToggleQuestion={toggleQuestion}
+      onAnswer={onAnswer}
+      onDraftChange={onDraftChange ?? ignoreDraft}
+    />
+  ))
 
   return (
     <section className="intention-tree-panel" aria-label="Intention tree answer progress">
       <div className="intention-tree-heading">
         <p className="eyebrow">Answer progress</p>
-        <span>Revision {snapshot.revision}</span>
+        <div className="tree-progress-actions">
+          <span>{history.length} answers committed</span>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={!canUndo || undoing}
+            onClick={onUndo}
+          >
+            <Undo2Icon data-icon="inline-start" />
+            {undoing ? 'Undoing…' : 'Undo last answer'}
+          </Button>
+        </div>
       </div>
-      <div className="intention-tree-canvas">
-        <ReactFlowProvider>
-          <TreeCanvas
-            nodes={layout.nodes}
-            edges={layout.edges}
-            currentQuestionId={currentQuestionId}
-          />
-        </ReactFlowProvider>
+      <div className="integrated-tree">
+        {originalQuery ? (
+          <ul className="indented-tree-list integrated-tree-root">
+            <li className="indented-tree-item tree-root-item" data-tree-kind="query-root">
+              <article className="tree-node tree-query-root-node"><span>Original query</span><strong>{originalQuery}</strong></article>
+              <ul className="indented-tree-list tree-root-children">{items}</ul>
+            </li>
+          </ul>
+        ) : <ul className="indented-tree-list integrated-tree-root tree-root-children">{items}</ul>}
       </div>
     </section>
   )
 }
 
-function TreeCanvas({
-  nodes,
-  edges,
-  currentQuestionId,
-}: {
-  nodes: TreeFlowNode[]
-  edges: ReturnType<typeof layoutIntentionTree>['edges']
-  currentQuestionId?: string
-}) {
-  const flow = useReactFlow<TreeFlowNode>()
-  const previousQuestionId = useRef<string | undefined>(undefined)
-  const prefersReducedMotion =
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+function ignoreDraft() {}
 
-  const locateCurrentQuestion = useCallback(
-    (automatic = false) => {
-      if (!currentQuestionId) return false
-      const target = flow.getNodes().find(
-        (node) => node.type === 'question' && node.data.node.questionId === currentQuestionId,
-      )
-      if (!target) return false
-      const measured = flow.getInternalNode(target.id)?.measured
-      if (!measured?.width || !measured.height) return false
-      void flow.fitView({
-        nodes: [target],
-        padding: 0.5,
-        minZoom: 0.85,
-        maxZoom: 1.15,
-        duration: automatic && !prefersReducedMotion ? 450 : 0,
-      })
-      return true
-    },
-    [currentQuestionId, flow, prefersReducedMotion],
-  )
+function toggleSetValue(current: Set<string>, value: string) {
+  const next = new Set(current)
+  if (next.has(value)) next.delete(value)
+  else next.add(value)
+  return next
+}
 
-  useEffect(() => {
-    if (
-      !currentQuestionId ||
-      previousQuestionId.current === currentQuestionId
-    ) return
-    let frame = 0
-    let attempts = 0
-    const locateWhenMeasured = () => {
-      attempts += 1
-      if (locateCurrentQuestion(true)) {
-        previousQuestionId.current = currentQuestionId
-      } else if (attempts < 60) {
-        frame = window.requestAnimationFrame(locateWhenMeasured)
-      }
-    }
-    frame = window.requestAnimationFrame(locateWhenMeasured)
-    return () => window.cancelAnimationFrame(frame)
-  }, [currentQuestionId, locateCurrentQuestion])
-
-  return (
-    <ReactFlow
-      nodes={nodes}
-      edges={edges}
-      edgeTypes={edgeTypes}
-      nodeTypes={nodeTypes}
-      nodesDraggable={false}
-      nodesConnectable={false}
-      elementsSelectable={false}
-      edgesFocusable={false}
-      panOnDrag
-      zoomOnScroll
-      zoomOnPinch
-      preventScrolling
-      minZoom={0.2}
-      maxZoom={1.5}
-      fitViewOptions={{ padding: 0.2 }}
-      ariaLabelConfig={{
-        'controls.zoomIn.ariaLabel': 'Zoom in',
-        'controls.zoomOut.ariaLabel': 'Zoom out',
-        'controls.fitView.ariaLabel': 'Fit tree',
-      }}
-      proOptions={{ hideAttribution: true }}
-    >
-      <Background variant={BackgroundVariant.Lines} gap={22} size={1} />
-      <TreeControls
-        canLocate={Boolean(currentQuestionId)}
-        onFit={() => {
-          void flow.fitView({
-            padding: 0.2,
-            duration: prefersReducedMotion ? 0 : 200,
-          })
-        }}
-        onLocate={() => locateCurrentQuestion(false)}
-        onZoomIn={() => {
-          void flow.zoomIn({ duration: prefersReducedMotion ? 0 : 200 })
-        }}
-        onZoomOut={() => {
-          void flow.zoomOut({ duration: prefersReducedMotion ? 0 : 200 })
-        }}
-      />
-    </ReactFlow>
-  )
+function intersect(current: Set<string>, valid: Set<string>) {
+  const next = new Set([...current].filter((value) => valid.has(value)))
+  if (next.size === current.size && [...next].every((value) => current.has(value))) return current
+  return next
 }

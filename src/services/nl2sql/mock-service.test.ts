@@ -1,170 +1,184 @@
 import { describe, expect, it } from 'vitest'
 import { PANCREAS_GT_SQL, PANCREAS_QUERY } from '../../mocks/pancreas-intention-tree'
 import { createMockNl2SqlService } from './mock-service'
-import type { ClarificationAnswer, ClarificationQuestion } from './types'
+import type {
+  ClarificationAnswer,
+  ClarificationQuestion,
+  SpeculationDraft,
+} from './types'
 
-const expectedQuestionIds = [
-  'question-1',
-  'question-2',
-  'question-3',
-  'question-4',
-  'question-5',
-  'question-6',
-  'question-7',
-  'question-8-1',
-  'question-8-2',
-  'question-8-3',
-  'question-8-4',
-  'question-8-5',
-  'question-8-6',
-  'question-8-7',
-  'question-9-1',
-  'question-9-2',
+const EXPECTED_SPECULATIVE_CHART_TITLES = [
+  'Matches by allocation region',
+  'Matches by allocation region',
+  'HLA mismatches by patient',
+  'Matches by allocation region',
+  'Matches by urgency status',
+  'Matches by HLA mismatch count',
+  'Current output order by patient',
+  'Average HLA mismatches by urgency status',
+  'Current Allocation Policy order by patient',
+  'Matches by proposed urgency priority',
+  'Matches by displayed urgency status',
+  'Ranks after urgency ordering',
+  'HLA mismatches by patient',
+  'Ranks after the tie-breaking policy',
+  'Ranks within allocation regions',
+  'Final rank values within allocation regions',
 ]
 
-describe('createMockNl2SqlService', () => {
-  it('runs the fixed pancreas path with progressive complete snapshots', async () => {
+describe('createMockNl2SqlService phase 5', () => {
+  it('runs the fixed 16-question path with complete projections and authoritative history', async () => {
     const service = createMockNl2SqlService({ delayMs: 0 })
     let response = await service.analyze({
-      databaseId: 'transplant_allocation',
-      dialect: 'PostgreSQL',
-      query: PANCREAS_QUERY,
+      databaseId: 'transplant_allocation', dialect: 'PostgreSQL', query: PANCREAS_QUERY,
     })
+    expect(response).toMatchObject({ status: 'needs_clarification', revision: 0, canUndo: false })
+    expect(response.committedProjection.queryText).toBe(PANCREAS_QUERY)
 
-    expect(response.status).toBe('needs_clarification')
-    if (response.status !== 'needs_clarification') return
-    expect(response.questions[0]?.id).toBe(expectedQuestionIds[0])
-    expect(response.intentionTree.revision).toBe(0)
-    expect(
-      response.intentionTree.nodes.filter(
-        (node) => node.kind === 'intention' && node.parentId === undefined,
-      ),
-    ).toHaveLength(9)
-    expect(response.intentionTree.nodes.some((node) => node.id === 'intention-8-1')).toBe(false)
-
-    for (let index = 1; index < expectedQuestionIds.length; index += 1) {
-      const question = response.questions[0]!
+    for (let index = 0; index < 16; index += 1) {
+      if (response.status !== 'needs_clarification') throw new Error('Mock path ended early')
       response = await service.resolve({
         sessionId: response.sessionId,
-        answer: answerFor(question),
+        expectedRevision: response.revision,
+        answer: answerFor(response.currentQuestion),
       })
-      expect(response.status).toBe('needs_clarification')
-      if (response.status !== 'needs_clarification') return
-      expect(response.questions[0]?.id).toBe(expectedQuestionIds[index])
-      expect(response.intentionTree.revision).toBe(index)
-      expect(
-        response.intentionTree.nodes.filter(
-          (node) => node.kind === 'question' && node.state === 'answering',
-        ),
-      ).toHaveLength(1)
+      expect(response.revision).toBe(index + 1)
+      expect(response.history).toHaveLength(index + 1)
+      expect(response.intentionTree.revision).toBe(response.revision)
     }
 
-    const lastQuestion = response.questions[0]!
-    const ready = await service.resolve({
+    expect(response.status).toBe('ready')
+    expect(response.canUndo).toBe(true)
+    expect(response.committedProjection.result.totalRowCount).toBe(5)
+    expect(response.committedProjection.chart?.type).toBe('bar')
+    expect(JSON.stringify(response)).not.toContain(PANCREAS_GT_SQL)
+  })
+
+  it('keeps speculation side-effect free and serves the second cursor page', async () => {
+    const service = createMockNl2SqlService({ delayMs: 0 })
+    const response = await service.analyze({
+      databaseId: 'transplant_allocation', dialect: 'PostgreSQL', query: PANCREAS_QUERY,
+    })
+    if (response.status !== 'needs_clarification') throw new Error('Expected question')
+    const preview = await service.speculate({
       sessionId: response.sessionId,
-      answer: answerFor(lastQuestion),
+      baseRevision: response.revision,
+      questionId: response.currentQuestion.id,
+      draft: { type: 'choice', selectedOptionIds: ['option-1'] },
+      clientRequestId: 'client-1',
     })
-
-    expect(ready.status).toBe('ready')
-    if (ready.status !== 'ready') return
-    expect(ready.intentionTree.revision).toBe(16)
-    expect(
-      ready.intentionTree.nodes.some(
-        (node) => node.kind === 'question' && node.state === 'answering',
-      ),
-    ).toBe(false)
-    expect(ready.sql).toBe(PANCREAS_GT_SQL)
-
-    const execution = await service.executeReadonly({ sessionId: ready.sessionId, sql: ready.sql })
-    expect(execution.rowCount).toBe(5)
-    expect(execution.rows).toEqual([
-      {
-        recip_ref_reg: 'R700574',
-        allc_region: 'Region_1',
-        med_urgency: '3',
-        hla_mis_count: 2,
-        allocation_rank: 1,
-      },
-      {
-        recip_ref_reg: 'R190279',
-        allc_region: 'Region_10',
-        med_urgency: 'Status 1B',
-        hla_mis_count: 4,
-        allocation_rank: 1,
-      },
-      {
-        recip_ref_reg: 'R433341',
-        allc_region: 'Region_10',
-        med_urgency: '3',
-        hla_mis_count: 3,
-        allocation_rank: 2,
-      },
-      {
-        recip_ref_reg: 'R902834',
-        allc_region: 'Region_2',
-        med_urgency: 'Status 1A',
-        hla_mis_count: 4,
-        allocation_rank: 1,
-      },
-      {
-        recip_ref_reg: 'R793905',
-        allc_region: 'Region_2',
-        med_urgency: '2',
-        hla_mis_count: 1,
-        allocation_rank: 2,
-      },
-    ])
-    expect(execution.columns.map((column) => column.key)).toEqual([
-      'recip_ref_reg',
-      'allc_region',
-      'med_urgency',
-      'hla_mis_count',
-      'allocation_rank',
-    ])
+    expect(preview).toMatchObject({
+      sessionId: response.sessionId,
+      baseRevision: 0,
+      questionId: response.currentQuestion.id,
+      clientRequestId: 'client-1',
+    })
+    expect(preview.projection.queryText).toBe(
+      'Show pending matches whose matched organ type is Pancreas, with patient ID, region, urgency status, HLA mismatch number, and rank.',
+    )
+    const [{ start, end }] = preview.projection.queryTextHighlights
+    expect(preview.projection.queryText.slice(start, end)).toBe('matched organ type is Pancreas')
+    expect(response.history).toHaveLength(0)
+    expect(response.revision).toBe(0)
+    const cursor = preview.projection.result.firstPage.nextCursor
+    expect(cursor).toBeTruthy()
+    const page = await service.getResultPage({
+      sessionId: response.sessionId,
+      resultSetId: preview.projection.result.resultSetId,
+      cursor: cursor!,
+    })
+    expect(page.loadedRowCount).toBe(5)
+    expect(page.rows).toHaveLength(2)
   })
 
-  it('keeps the fixed path after an escape answer', async () => {
+  it('returns a complete static interpretation and explicit highlight for every mock step', async () => {
     const service = createMockNl2SqlService({ delayMs: 0 })
-    const analyze = await service.analyze({
-      databaseId: 'transplant_allocation',
-      dialect: 'PostgreSQL',
-      query: PANCREAS_QUERY,
+    const chartTitles: string[] = []
+    let response = await service.analyze({
+      databaseId: 'transplant_allocation', dialect: 'PostgreSQL', query: PANCREAS_QUERY,
     })
-    if (analyze.status !== 'needs_clarification') return
-    const question = analyze.questions[0]!
-    if (question.type !== 'single_choice') return
-    const escape = question.escapeOptions[0]!
 
-    const next = await service.resolve({
-      sessionId: analyze.sessionId,
-      answer: {
+    for (let index = 0; index < 16; index += 1) {
+      if (response.status !== 'needs_clarification') throw new Error('Mock path ended early')
+      const question = response.currentQuestion
+      const preview = await service.speculate({
+        sessionId: response.sessionId,
+        baseRevision: response.revision,
         questionId: question.id,
-        source: 'choice',
-        selectedOptionIds: [escape.id],
-        selectedIndices: [escape.backendIndex],
-        value: escape.label,
-      },
-    })
+        draft: draftFor(question),
+        clientRequestId: `all-steps-${index}`,
+      })
+      expect(preview.projection.queryText).not.toMatch(
+        /Interpret the current ambiguity as:|Apply the supplied clarification:|Use this precedence:|Preview the current urgency grouping/,
+      )
+      expect(preview.projection.queryTextHighlights).toHaveLength(1)
+      const [{ start, end }] = preview.projection.queryTextHighlights
+      expect(preview.projection.queryText.slice(start, end)).not.toBe('')
+      expect(preview.projection.chart).not.toBeNull()
+      expect(preview.projection.chart?.title).toBe(EXPECTED_SPECULATIVE_CHART_TITLES[index])
+      expect(preview.projection.chart?.values.length).toBeGreaterThan(0)
+      chartTitles.push(preview.projection.chart!.title)
 
-    expect(next.status).toBe('needs_clarification')
-    if (next.status !== 'needs_clarification') return
-    expect(next.questions[0]?.id).toBe('question-2')
-    expect(next.intentionTree.revision).toBe(1)
+      response = await service.resolve({
+        sessionId: response.sessionId,
+        expectedRevision: response.revision,
+        answer: answerFor(question),
+      })
+      expect(response.committedProjection.queryText).toBe(preview.projection.queryText)
+      expect(response.committedProjection.queryTextHighlights).toEqual([])
+    }
+
+    expect(new Set(chartTitles).size).toBeGreaterThanOrEqual(10)
   })
 
-  it('blocks write operations through the service contract', async () => {
+  it('invalidates speculative cursors after resolve and supports repeated Undo', async () => {
     const service = createMockNl2SqlService({ delayMs: 0 })
+    const analyzed = await service.analyze({
+      databaseId: 'transplant_allocation', dialect: 'PostgreSQL', query: PANCREAS_QUERY,
+    })
+    if (analyzed.status !== 'needs_clarification') throw new Error('Expected question')
+    const preview = await service.speculate({
+      sessionId: analyzed.sessionId,
+      baseRevision: 0,
+      questionId: analyzed.currentQuestion.id,
+      draft: { type: 'choice', selectedOptionIds: ['option-1'] },
+      clientRequestId: 'client-2',
+    })
+    const resolved = await service.resolve({
+      sessionId: analyzed.sessionId,
+      expectedRevision: 0,
+      answer: answerFor(analyzed.currentQuestion),
+      basedOnSpeculationId: preview.speculationId,
+    })
+    await expect(service.getResultPage({
+      sessionId: analyzed.sessionId,
+      resultSetId: preview.projection.result.resultSetId,
+      cursor: preview.projection.result.firstPage.nextCursor!,
+    })).rejects.toMatchObject({ code: 'RESULT_PAGE_EXPIRED' })
 
-    await expect(
-      service.executeReadonly({ sessionId: 's1', sql: 'delete from orders' }),
-    ).rejects.toMatchObject({ code: 'READ_ONLY_VIOLATION', retryable: false })
+    const undone = await service.undoLast({
+      sessionId: resolved.sessionId,
+      expectedRevision: resolved.revision,
+    })
+    expect(undone).toMatchObject({ revision: 2, canUndo: false, status: 'needs_clarification' })
+    expect(undone.history).toHaveLength(0)
+    await expect(service.undoLast({
+      sessionId: undone.sessionId,
+      expectedRevision: undone.revision,
+    })).rejects.toMatchObject({ code: 'UNDO_NOT_AVAILABLE' })
+  })
+
+  it('retains the legacy read-only operation without exposing it in the phase 5 UI', async () => {
+    const service = createMockNl2SqlService({ delayMs: 0 })
+    const execution = await service.executeReadonly({ sessionId: 'compatibility', sql: PANCREAS_GT_SQL })
+    expect(execution.rows).toHaveLength(5)
+    await expect(service.executeReadonly({ sessionId: 'compatibility', sql: 'delete from orders' }))
+      .rejects.toMatchObject({ code: 'READ_ONLY_VIOLATION' })
   })
 })
 
 function answerFor(question: ClarificationQuestion): ClarificationAnswer {
-  if (question.type === 'text') {
-    return { questionId: question.id, source: 'text', value: 'Approved value' }
-  }
+  if (question.type === 'text') return { questionId: question.id, source: 'text', value: 'Approved value' }
   if (question.type === 'ranking') {
     return {
       questionId: question.id,
@@ -192,4 +206,23 @@ function answerFor(question: ClarificationQuestion): ClarificationAnswer {
     selectedIndices: [option.backendIndex],
     value: option.label,
   }
+}
+
+function draftFor(question: ClarificationQuestion): SpeculationDraft {
+  if (question.type === 'text') return { type: 'text', value: 'Approved value' }
+  if (question.type === 'ranking') {
+    return {
+      type: 'ranking',
+      status: 'explicitly_accepted',
+      orderOptionIds: question.options.map((option) => option.id),
+    }
+  }
+  if (question.type === 'grouping') {
+    return {
+      type: 'grouping',
+      groups: { [question.initialGroups[0]!]: [question.options[0]!.id] },
+      complete: false,
+    }
+  }
+  return { type: 'choice', selectedOptionIds: [question.options[0]!.id] }
 }

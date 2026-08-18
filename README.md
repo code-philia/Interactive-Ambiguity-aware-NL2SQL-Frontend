@@ -1,10 +1,10 @@
 # HCI Ambiguity-Aware NL2SQL Frontend
 
-A React frontend for an HCI-powered, interactive ambiguity-aware NL2SQL workflow. Phase 3 adds a progressively revealed intention-tree viewer beside the existing one-question-at-a-time clarification flow.
+A React frontend for an HCI-powered, interactive ambiguity-aware NL2SQL workflow. Phase 4 integrates the one-question-at-a-time clarification controls into a progressively revealed indented intention tree.
 
 The real tree API is not finalized. The current implementation therefore uses a deterministic pancreas waiting-list mock behind the stable `Nl2SqlService` and intention-tree adapter boundaries; it does not invent browser endpoints or backend fields.
 
-## Phase 3 Demo
+## Phase 4 Demo
 
 Use the `Transplant Allocation` PostgreSQL database and submit:
 
@@ -19,18 +19,18 @@ The exact presentation selections are documented in [`../3rd iteration/demo happ
 1. Select a database and SQL dialect.
 2. Enter the pancreas waiting-list query.
 3. Answer one clarification question at a time.
-4. Follow the green `Answering` node as each successful response replaces the full tree snapshot.
-5. Expand gray `Answered` nodes to inspect the original options, submitted answer, and an available source-backed SQL snippet.
-6. Pan or zoom the fixed tree canvas, or use Zoom in, Zoom out, Fit tree, and Locate current question.
-7. After question 16, inspect the final read-only SQL and five-row result preview beside the completed tree.
+4. Answer directly inside the green `Answering` node as each successful response replaces the full tree snapshot.
+5. Expand non-active intentions and gray `Answered` nodes to inspect the original options, submitted answer, and an available source-backed SQL snippet.
+6. Follow the recursively promoted active path using normal page scrolling; no canvas navigation is required.
+7. After question 16, inspect the final read-only SQL and five-row result preview above the completed tree.
 
-The initial snapshot contains all nine top-level intentions and question 1, but does not reveal the later `8.x` or `9.x` details. The viewer uses a white grid canvas and lays hierarchy depth out from left to right while keeping a fixed desktop/mobile height. Grouping questions place each full option label above its group selector and stack their two main sections when the component becomes narrow.
+The initial snapshot contains all nine top-level intentions and question 1, but does not reveal the later `8.x` or `9.x` details. The viewer uses semantic nested lists, active-first ordering, disclosure controls, and capped mobile indentation. Grouping questions place each full option label above its group selector and stack their two main sections when the component becomes narrow.
 
 ## Tech Stack
 
 - React 19, Vite, and TypeScript
 - Local shadcn-compatible UI components under `src/components/ui`
-- `@xyflow/react` for the read-only tree viewport and controls
+- Semantic recursive DOM and CSS for the integrated indented tree
 - Lucide React icons
 - `useReducer` workflow state
 - Vitest, React Testing Library, and Oxlint
@@ -43,11 +43,10 @@ src/
 ├── app/query-reducer.ts
 ├── components/intention-tree/
 │   ├── intention-tree-panel.tsx
-│   ├── intention-tree-node.tsx
-│   ├── question-tree-node.tsx
+│   ├── intention-tree-item.tsx
+│   ├── build-indented-tree.ts
 │   ├── answered-question-details.tsx
-│   ├── tree-controls.tsx
-│   └── tree-layout.ts
+│   └── answer-state.ts
 ├── mocks/
 │   ├── catalog.ts
 │   └── pancreas-intention-tree.ts
@@ -60,8 +59,8 @@ src/
 - `query-reducer.ts` owns session transitions, pending submissions, history, and the latest complete tree snapshot.
 - `intention-tree-adapter.ts` validates snapshot references and status invariants while dropping raw agent or trace fields.
 - `pancreas-intention-tree.ts` holds the stable 16-question catalog and builds each complete snapshot from per-step visibility.
-- `components/intention-tree` is the only layer that depends on React Flow types.
-- `App.tsx` composes the full-row original query and the responsive 45/55 task/Answer progress workspace.
+- `build-indented-tree.ts` derives the active path and stable display order without mutating snapshots.
+- `App.tsx` composes the Query result and Integrated Tree sibling regions; recursive ordering and disclosure stay inside `components/intention-tree`.
 
 ## Data Boundaries
 
@@ -90,13 +89,21 @@ The frontend continues to depend on:
 ```ts
 interface Nl2SqlService {
   listDatabases(): Promise<DatabaseOption[]>
-  analyze(input: AnalyzeInput): Promise<TurnResponse>
-  resolve(input: ResolveInput): Promise<TurnResponse>
+  importDatabase(input: ImportDatabaseInput): Promise<ImportDatabaseJob>
+  getImportJob(input: DatabaseJobInput): Promise<ImportDatabaseJob>
+  connectDatabase(input: ConnectDatabaseInput): Promise<ConnectionDatabaseJob>
+  getConnectionJob(input: DatabaseJobInput): Promise<ConnectionDatabaseJob>
+  removeDatabase(input: RemoveDatabaseInput): Promise<void>
+  analyze(input: AnalyzeInput): Promise<SessionTurnResponse>
+  speculate(input: SpeculateInput): Promise<SpeculateResponse>
+  getResultPage(input: ResultPageInput): Promise<ResultPage>
+  resolve(input: ResolveInput): Promise<SessionTurnResponse>
+  undoLast(input: UndoInput): Promise<SessionTurnResponse>
   executeReadonly(input: ExecuteInput): Promise<QueryExecution>
 }
 ```
 
-`http-service.ts` remains an unconfigured skeleton until the backend publishes the browser API, session behavior, full tree payload, and error contract. If the backend later returns patches, the service/adapter layer must reconstruct a complete validated snapshot before the reducer or UI receives it.
+`http-service.ts` maps these operations to deployment-provided `VITE_API_*` paths and validates the returned catalog, database jobs, session views, projections, charts and result pages. The complete request/response and security contract is in [`所需后端接口.md`](./所需后端接口.md). Database onboarding transport is reserved, but the Add database management UI is not part of the current Phase 5 screen.
 
 ## Not Implemented
 

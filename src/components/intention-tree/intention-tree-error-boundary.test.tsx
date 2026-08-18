@@ -19,12 +19,13 @@ describe('IntentionTreeErrorBoundary', () => {
     }
 
     render(
-      <IntentionTreeErrorBoundary>
+      <IntentionTreeErrorBoundary fallbackContent={<button type="button">Fallback answer</button>}>
         <FlakyTree />
       </IntentionTreeErrorBoundary>,
     )
 
     expect(screen.getByRole('alert')).toHaveTextContent('Intention tree unavailable')
+    expect(screen.getByRole('button', { name: 'Fallback answer' })).toBeInTheDocument()
     shouldThrow = false
     await user.click(screen.getByRole('button', { name: 'Retry tree view' }))
     expect(screen.getByText('Recovered tree')).toBeInTheDocument()

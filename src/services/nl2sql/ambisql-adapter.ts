@@ -1,7 +1,6 @@
 import type {
   ClarificationQuestion,
   ServiceError,
-  TurnResponse,
 } from './types'
 import { mapQaProtocolQuestion } from './qa-protocol-adapter'
 import { normalizeIntentionTree } from './intention-tree-adapter'
@@ -25,7 +24,7 @@ interface AmbiSqlAnalyzeResponse {
 export function mapAmbiSqlAnalyzeResponse(
   response: AmbiSqlAnalyzeResponse,
   rawIntentionTree: unknown,
-): TurnResponse {
+): LegacyTurnResponse {
   const sessionId = response.session_id ?? 'unknown-session'
   const isClarified =
     response.is_clarified === true || String(response.is_clarified).toLowerCase() === 'true'
@@ -62,6 +61,23 @@ export function mapAmbiSqlAnalyzeResponse(
     rewrittenQuery: response.rewritten_question,
   }
 }
+
+type LegacyTurnResponse =
+  | {
+      sessionId: string
+      status: 'needs_clarification'
+      questions: ClarificationQuestion[]
+      intentionTree: ReturnType<typeof normalizeIntentionTree>
+      rewrittenQuery?: string
+    }
+  | {
+      sessionId: string
+      status: 'ready'
+      questions: []
+      intentionTree: ReturnType<typeof normalizeIntentionTree>
+      sql: string
+      rewrittenQuery?: string
+    }
 
 export function mapServiceError(error: unknown): ServiceError {
   if (error instanceof TypeError) {

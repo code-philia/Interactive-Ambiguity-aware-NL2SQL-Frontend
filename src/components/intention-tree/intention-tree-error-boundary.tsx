@@ -3,6 +3,7 @@ import { Button } from '../ui/button'
 
 interface IntentionTreeErrorBoundaryProps {
   children: ReactNode
+  fallbackContent?: ReactNode
 }
 
 interface IntentionTreeErrorBoundaryState {
@@ -42,6 +43,7 @@ export class IntentionTreeErrorBoundary extends Component<
               Retry tree view
             </Button>
           </div>
+          {this.props.fallbackContent}
         </section>
       )
     }
